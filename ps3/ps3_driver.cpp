@@ -38,6 +38,7 @@
 #include "ps3/ps3_jit_gate.h"
 #include "ps3/ps3_jit_link.h"
 #include "ps3/ps3_jit_fmem.h"
+#include "ps3/ps3_pfmem.h"
 #include "ps3/ps3_jit_sched.h"
 #include "ps3/ps3_jit_mmu.h"
 #include "ps3/ps3_jit_pair.h"
@@ -198,7 +199,8 @@ static void* c_entry(void* fn)
 	return (void*)(uintptr_t)ps3_opd_entry(fn);
 }
 
-// P102 8C BASE REG, per block: hi = the bias r11 holds in this block (0: none), set = r11 holds it at this point.
+// P102 8C BASE REG (and PAGE FAULT, with its window), per block: hi = the bias r11 holds in this block (0: none),
+// set = r11 holds it at this point.
 static struct { u32 hi; bool set; } s_r11;
 
 // A C call clobbers r11, so a block that holds its bias there sets it again. Only then: a call can sit on a path
@@ -413,6 +415,8 @@ static struct
 	bool base;        // P102 8C BASE REG latched (per block: form.base)
 	u16 slot;         // this block's P101 fallback counter, FB_NONE for none
 	u32 blocks, islands, cold_bytes, exits, folds, forms, sq_forms, p0_blocks, fb_blocks;
+	u32 win;          // JIT Fastmem PAGE FAULT: the window (ps3_pfmem.h), 0 = the row is not PAGE FAULT or it failed
+	u32 win_sites, win_known, win_block;   // accesses without and with a check since boot; without, in this block
 	u32* exit_cold;
 } s_jo;
 
@@ -2491,6 +2495,13 @@ extern "C" void hotblocks_dump(double seconds,double vt_k)
 		       s_jo.islands, s_jo.cold_bytes/1024, s_jo.exits, s_jo.forms, s_jo.sq_forms, s_jo.folds, s_jo.p0_blocks,
 		       s_jo.fb_blocks, s_fb.demotes, s_jo.st.regions, s_jo.st.words, s_jo.st.moved, s_jo.st.cyc_before,
 		       s_jo.st.cyc_after);
+		if (s_jo.win)
+		{
+			u32 faults,learned;
+			ps3_pfmem_stats(&faults,&learned);
+			printf("[pfmem] faults=%u learned=%u | accesses unchecked=%u checked=%u\n",faults,learned,s_jo.win_sites,
+			       s_jo.win_known);
+		}
 	}
 
 	// Plan 5.3's [dynic] line: sites compiled by kind and filled since boot, misses of filled sites per second.
@@ -2711,6 +2722,9 @@ struct ColdFrag
 	u16        fb_slot; // P101 fallback: its block's miss counter, FB_NONE for none
 	// MMU JIT (P38): kinds 4-7 = the JTC miss of 0-3, 8 = SR.FD at the block start, 9 = an ifb that took an exception.
 	u32        epc;     // the SPC of the op's exception
+	// PAGE FAULT: the access that can fault (beq is 0: nothing branches here until it does), its words and its key.
+	u32*       site;
+	u32        nsite, key;
 };
 // Cannot overflow: a block emits < 4096 instructions (ngen_Compile needs 16 KB free) and a mem op >= 4.
 static ColdFrag s_cold[1024];
@@ -2726,6 +2740,8 @@ static ColdFrag& cold_new()
 	c.disp = 0;
 	c.fb_slot = FB_NONE;
 	c.done = 0;
+	c.beq = 0;
+	c.site = 0;
 	return c;
 }
 
@@ -2938,7 +2954,8 @@ static void island_patch(u32* slot)
 }
 
 // cold_ctr (JIT HOTBLOCKS): count each fragment's entries, 20 B more per fragment, only while hot body + cold
-// area stay far inside the 32 KB branch reach. island: JIT COLD SPLIT's slots. Returns the fragments counted.
+// area stay far inside the 32 KB branch reach. island: JIT COLD SPLIT's slots, one per branch. Returns the fragments
+// counted.
 static u32 FlushCold(u32* cold_ctr,u32* island=0)
 {
 	const u32 frags = s_cold_n;
@@ -2947,8 +2964,17 @@ static u32 FlushCold(u32* cold_ctr,u32* island=0)
 	{
 		ColdFrag& c = s_cold[i];
 		u8* const frag_at=(u8*)emit_GetCCPtr();
-		if (island)
-			island_patch(&island[i]);
+		if (c.site)
+		{
+			// PAGE FAULT: the handler finds this path by the two words before its entry (ps3_pfmem_tab.h).
+			ppc_emit((u32)(uintptr_t)c.site);
+			ppc_emit(c.key);
+			ppc_label* other=fm_emit_win_ram(c.areg,c.disp,c.site,c.nsite);
+			ppc_bx(c.done,0);
+			other->MarkLabel();
+		}
+		else if (island)
+			island_patch(island++);
 		else
 		{
 			// The forward branch has a 16-bit displacement; ngen_Compile's 16 KB limit keeps cold code in range.
@@ -3562,6 +3588,35 @@ static inline void fm_base_set(const FmAcc& a,ColdFrag& c)
 	}
 }
 
+// Emits a RAM access in the block's form. PAGE FAULT: no check, or the 2-op guard where this op (key) faulted before.
+static void fm_access(const FmAcc& a,ColdFrag& c,u32 key,void** done)
+{
+	if (s_jo.form.guard!=3)
+	{
+		fm_base_set(a,c);
+		c.beq=fm_emit(s_jo.form,a,done);
+		return;
+	}
+	key|=0x80000000u;   // a key in P0 could look like a code address to pf_find
+	if (ps3_pfmem_known(key))
+	{
+		FmForm f=s_jo.form;
+		f.guard=1;
+		c.beq=fm_emit(f,a,done);
+		s_jo.win_known++;
+		return;
+	}
+	if (!s_r11.set)
+	{
+		ppc_addis(FM_BASE_REG,0,s_r11.hi);
+		s_r11.set=true;
+	}
+	c.key=key;
+	c.nsite=fm_emit_win(a,&c.site,done);
+	s_jo.win_sites++;
+	s_jo.win_block++;
+}
+
 // JIT SHORT FORMS: an @(disp,Rn) word or pair access through a pinned Rn (0 <= disp <= FM_FOLD_MAX), or a pair
 // through a pinned Rn, keeps Rn as its address and the access takes disp. Returns disp, or -1. sq: an SQ guess.
 static s32 fm_fold(const shil_opcode* op,u32 i,bool sq)
@@ -3895,6 +3950,16 @@ DynarecCodeEntry* ngen_Compile(DecodedBlock* block,bool force_checks)
 		if (s_jo.form.base)
 			s_r11.hi=s_jo.form.bias_hi;
 	}
+	// JIT Fastmem PAGE FAULT: r11 = the window. An MMU JIT block, or one past the table's end, takes the 2-op guard.
+	if (s_jo.win)
+	{
+		const bool win=!s_jm && ps3_pfmem_room();
+		s_jo.form.guard=win ? 3 : 1;
+		s_jo.env.win_reg=win ? FM_BASE_REG : 0;
+		s_jo.win_block=0;
+		if (win)
+			s_r11.hi=s_jo.win>>16;
+	}
 
 	// JIT_HOTBLOCKS: count real body entries (after the SMC check and the cycle exit); rarg0/rarg1 are free.
 	const s32 hb = hotblocks_slot(block);
@@ -4132,8 +4197,7 @@ DynarecCodeEntry* ngen_Compile(DecodedBlock* block,bool force_checks)
 						a.d1=(u8)(fdirect ? fd1 : (u32)ppc_rrv1);
 						a.disp=(u16)(fold>0 ? fold : 0);
 						c.disp=a.disp;
-						fm_base_set(a,c);
-						c.beq=fm_emit(s_jo.form,a,&c.done);
+						fm_access(a,c,op->guest_pc,&c.done);
 						s_jo.forms++;
 						s_jo.folds+=fold>=0;
 					}
@@ -4520,9 +4584,8 @@ DynarecCodeEntry* ngen_Compile(DecodedBlock* block,bool force_checks)
 							a.d1=(u8)(fdirect ? fs1 : (u32)ppc_rarg3);
 							a.disp=(u16)(fold>0 ? fold : 0);
 							c.disp=a.disp;
-							fm_base_set(a,c);
 							void* done;
-							c.beq=fm_emit(s_jo.form,a,&done);
+							fm_access(a,c,op->guest_pc|1,&done);
 							s_jo.forms++;
 							s_jo.folds+=fold>=0;
 						}
@@ -5603,10 +5666,14 @@ DynarecCodeEntry* ngen_Compile(DecodedBlock* block,bool force_checks)
 		const bool cyc=s_cycle_exit!=0;
 		if (cyc)
 			island_slot(s_cycle_exit);
+		u32 nslot=cyc;
 		for (u32 k=0;k<s_cold_n;k++)
-			island_slot(s_cold[k].beq);
+			if (s_cold[k].beq)
+			{
+				island_slot(s_cold[k].beq);
+				nslot++;
+			}
 		s_cycle_exit=0;
-		const u32 nslot=(u32)cyc+s_cold_n;
 		s_jo.islands+=nslot;
 		// Without room up there (a block past the size the start check allows) the cold code follows the island.
 		u32* const cold=emit_ColdBegin(COLD_EXIT_MAX+s_cold_n*COLD_FRAG_MAX);
@@ -5620,6 +5687,8 @@ DynarecCodeEntry* ngen_Compile(DecodedBlock* block,bool force_checks)
 		hb_frags=FlushCold(hb>=0 ? &s_hb_cold[hb] : 0,island+cyc);
 		for (u32 k=0;k<nslot;k++)
 			verify(island[k]!=ISLAND_TRAP);
+		if (s_jo.win && s_jo.win_block)
+			ps3_pfmem_block((void*)rv,cold ? cold : island,(u32*)emit_GetCCPtr());
 		if (cold)
 		{
 			cold_bytes=(u32)((u8*)emit_ptr-(u8*)cold);
@@ -5643,6 +5712,8 @@ DynarecCodeEntry* ngen_Compile(DecodedBlock* block,bool force_checks)
 
 		// Emit the out-of-line mem slow paths after the block tail.
 		hb_frags = FlushCold(hb>=0 ? &s_hb_cold[hb] : 0);
+		if (s_jo.win && s_jo.win_block)
+			ps3_pfmem_block((void*)rv,(u32*)_hb_cold_start,(u32*)emit_GetCCPtr());
 	}
 	make_address_range_executable((u8*)rv, (u8*)emit_GetCCPtr()-(u8*)rv);
 
@@ -5676,6 +5747,7 @@ void ngen_ResetBlocks()
 	// Block-cache clear: patched fastmem sites died with their blocks, so drop their trampolines too.
 	rec_fastmem_reset_pool();
 	jmmu_code_cleared();	// row MMU Block Cache: its entries name the blocks that went
+	ps3_pfmem_clear();
 	s_bills_n=0;	// JIT IDLE RULE AUTO: the noted bill words went with their blocks
 	s_bills_full=false;
 }
@@ -5956,6 +6028,11 @@ void ngen_mainloop()
 			printf("[jitcfg] 8C BASE REG needs JIT TA SLOT OFF: 8C PREFIX\n");
 			s_jo.shortf=2;
 		}
+		// JIT Fastmem PAGE FAULT takes the place of 8C PREFIX and 8C BASE REG, and keeps the folds. It needs r11 too.
+		s_jo.win=s_fm_ok && !s_ta_slot && get_jit_fastmem_preset()==2 ? ps3_pfmem_window() : 0;
+		if (s_jo.win)
+			s_jo.shortf=1;
+		printf("[jitcfg] pagefault window=%08X\n",s_jo.win);
 		s_jo.base=s_jo.shortf==3;
 		verify((uintptr_t)&s_fb<0x7FFF0000u);
 		s_jo.sched=s_fm_ok ? get_jit_schedule_preset() : 0;
@@ -5973,6 +6050,9 @@ void ngen_mainloop()
 		s_jo.env.ram_end=s_jo.env.ram_lo+RAM_SIZE+4096;
 		s_jo.env.bias_hi=s_jo.shortf>=2 ? s_jo.form.bias_hi : 0;
 		s_jo.env.base_reg=0;
+		s_jo.env.win_reg=0;
+		s_jo.env.win_lo=s_jo.win;
+		s_jo.env.win_hi=(s64)s_jo.win+PF_WINDOW;
 		s_prof=get_sh4_profile_preset()!=0 && (uintptr_t)&g_prof_where<0x7FFF0000u;
 		if (s_prof)
 			prof_start((uintptr_t)CodeCache,(uintptr_t)CodeCache+CODE_SIZE);

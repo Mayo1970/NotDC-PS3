@@ -316,6 +316,7 @@ static const char* k_adpcm_lp[]  = { "RESET", "RESTORE", NULL };
 static const char* k_idle_skip[] = { "OLD", "SAFE", NULL };
 static const char* k_kyonb[]     = { "CLEARED ON END", "NEVER CLEARED", NULL };
 static const char* k_jit3[]      = { "OFF", "ON", "CHECK", NULL };
+static const char* k_fastmem[]   = { "OFF", "ON", "PAGE FAULT", NULL };
 static const char* k_cycle[]     = { "OLD", "COLD EXIT", "LOOPS ONLY", NULL };
 static const char* k_sqmiss[]    = { "OFF", "SLOW PATH", "+ LOOK-AHEAD", "+ LA STEPS", "+ LA 16 OPS", NULL };
 static const char* k_fschg[]     = { "OFF", "ON", "+ NO BLOCK END", NULL };
@@ -452,8 +453,8 @@ static Option s_emu[] = {
 	  "On = mova and PC-relative loads run on the interpreter. Bisect aid." },
 	{ "JIT DynEnds",     &g_jit_dynends_preset,   OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
 	  "On = no static block linking; every exit goes via the dispatcher." },
-	{ "JIT Fastmem",     &g_jit_fastmem_preset,   OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
-	  "Inlines main-RAM loads and stores. Other regions go out of line." },
+	{ "JIT Fastmem",     &g_jit_fastmem_preset,   OPT_CHOICE, k_fastmem,   0, 0,0,0, NULL,
+	  "Inlines main-RAM loads and stores. PAGE FAULT: without an address check, from the next NotDC start." },
 	{ "JIT Code Cache",  &g_jit_code_cache_preset, OPT_CHOICE, k_ccache,   0, 0,0,0, NULL,
 	  "SH4 recompiler cache size; when full it is cleared. Set before boot." },
 	{ "Scheduler",       &g_sched_preset,         OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,

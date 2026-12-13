@@ -3,6 +3,8 @@
 #include "stdclass.h"
 #include "ps3_log.h"
 #include "ps3_execmem.h"
+#include "ps3_fmprobe.h"
+#include "ps3_pfmem.h"
 #include "ps3_jitmem.h"
 #include "ps3_menu.h"
 #include "ps3_presets.h"
@@ -424,6 +426,9 @@ int main(int argc, char* argv[])
 	s_flog.ready = true;
 	ps3_jit_selftest();
 	ps3_execmem_probe();
+	ps3_fmprobe();
+	if (g_jit_fastmem_preset == 2)
+		ps3_pfmem_open();
 
 	if (!ps3_menu_run())
 	{

@@ -34,6 +34,8 @@ struct SchedEnv
 	s64 ram_lo, ram_end;  // the host RAM block, its pad included
 	u32 bias_hi;          // 8C PREFIX's addis immediate in this block (RAM base - prefix << 24), 0 = none
 	u32 base_reg;         // 8C BASE REG's register in this block: an access indexed by it is in RAM; 0 = none
+	u32 win_reg;          // JIT Fastmem PAGE FAULT's register in this block: an access through it can fault; 0 = none
+	s64 win_lo, win_hi;   // its window
 };
 
 struct SchedStats { u32 regions, words, moved, cyc_before, cyc_after; };
@@ -374,10 +376,23 @@ static void sched_track(const SchedIns& d, SchedPtr* p, const SchedEnv& e)
 	p[30] = SchedPtr{ SP_ABS, (s64)e.ctx, (s64)e.ctx };
 }
 
+// PAGE FAULT: an access that can fault. The handler turns it into a branch to a cold path that comes back after it, so
+// every word keeps its side of it.
+static inline bool sched_win(const SchedIns& d, const SchedEnv& e)
+{
+	return e.win_reg && (d.load || d.store) && !d.indexed && d.base == e.win_reg;
+}
+
 // The bytes an access may touch, [lo, hi), from its base's kind before it (b); false: anything. An indexed access
 // is anything, but one indexed by 8C BASE REG's register (RAM with its pad).
 static bool sched_span(const SchedIns& d, const SchedPtr& b, const SchedEnv& e, s64& lo, s64& hi)
 {
+	if (sched_win(d, e))
+	{
+		lo = e.win_lo;
+		hi = e.win_hi;
+		return true;
+	}
 	if (d.indexed && e.base_reg && d.index == e.base_reg)   // 8C BASE REG: only past its guard
 	{
 		lo = e.ram_lo;
@@ -436,8 +451,9 @@ struct SchedWork
 };
 
 // Edges for every read after write, write after read, write after write (per resource) and every pair of memory
-// accesses that may overlap with a store among them. No variable is named r: sh4_registers.h defines it.
-static void sched_build(SchedWork& s, u32 n, const SchedEnv& e)
+// accesses that may overlap with a store among them. first, last: that word keeps its place (sched_win). No variable
+// is named r: sh4_registers.h defines it.
+static void sched_build(SchedWork& s, u32 n, const SchedEnv& e, bool first, bool last)
 {
 	SchedDag& g = s.g;
 	g.n = n;
@@ -504,6 +520,10 @@ static void sched_build(SchedWork& s, u32 n, const SchedEnv& e)
 			sched_edge(g, i, j, a.store && b.load ? SCHED_LHS : a.store ? 1 : 0);
 		}
 	}
+	for (u32 j = 1; first && j < n; j++)
+		sched_edge(g, 0, j, 0);
+	for (u32 i = 0; last && i + 1 < n; i++)
+		sched_edge(g, i, n - 1, 0);
 	for (u32 i = n; i-- > 0;)
 	{
 		u32 h = s.in[i].lat;
@@ -575,7 +595,8 @@ static u32 sched_issue(const SchedWork& s, u32* pick)
 }
 
 // One region [w, w + n) of modelled words: track the address kinds, schedule, write back when it saves cycles.
-static void sched_region(SchedWork& s, u32* w, u32 n, const SchedEnv& e, SchedPtr* ptr, SchedStats& st)
+static void sched_region(SchedWork& s, u32* w, u32 n, const SchedEnv& e, SchedPtr* ptr, SchedStats& st, bool first,
+                         bool last)
 {
 	for (u32 i = 0; i < n; i++)
 	{
@@ -591,7 +612,7 @@ static void sched_region(SchedWork& s, u32* w, u32 n, const SchedEnv& e, SchedPt
 		st.cyc_after += n;
 		return;
 	}
-	sched_build(s, n, e);
+	sched_build(s, n, e, first, last);
 	const u32 before = sched_issue(s, 0);
 	const u32 after = sched_issue(s, s.pick);
 	st.cyc_before += before;
@@ -622,7 +643,8 @@ static inline const u32* sched_target(const u32* at)
 }
 
 // The block body [lo, hi). Regions run between anchors; joins are the addresses the cold paths come back to, and
-// a join or a branch target starts a region with no address kind known.
+// a join or a branch target starts a region with no address kind known. A sched_win access ends one region and, as
+// its cold path joins right after it, starts the next one.
 static void sched_range(SchedWork& s, u32* lo, u32* hi, const void* const* joins, u32 njoins, const SchedEnv& e,
                         SchedStats& st)
 {
@@ -651,20 +673,25 @@ static void sched_range(SchedWork& s, u32* lo, u32* hi, const void* const* joins
 	u32 i = 0;
 	while (i < n)
 	{
-		if (s.start[i])
+		const bool known = sched_decode(lo[i], d), first = known && sched_win(d, e);
+		if (s.start[i] || first)
 			for (u32 k = 0; k < 32; k++)
 				if (k != 30)
 					ptr[k].k = SP_UNK;
-		if (!sched_decode(lo[i], d))
+		if (!known)
 		{
 			sched_track(d, ptr, e);
 			i++;
 			continue;
 		}
 		u32 j = i + 1;
-		while (j < n && j - i < SCHED_MAX && !s.start[j] && sched_decode(lo[j], d))
+		bool last = false;
+		while (!last && j < n && j - i < SCHED_MAX && (!s.start[j] || (first && j == i + 1)) && sched_decode(lo[j], d))
+		{
+			last = sched_win(d, e);
 			j++;
-		sched_region(s, lo + i, j - i, e, ptr, st);
-		i = j;
+		}
+		sched_region(s, lo + i, j - i, e, ptr, st, first, last);
+		i = last ? j - 1 : j;
 	}
 }

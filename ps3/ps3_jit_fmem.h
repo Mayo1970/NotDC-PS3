@@ -7,8 +7,8 @@
 
 struct FmForm
 {
-	// 0: area 3, not P4. 1: area 3 (P4's 0xEC-0xEF window counts as RAM). 2 (8C PREFIX): the 64-bit register >> 24
-	// is prefix, so another mirror or a junk upper half goes cold, and one addis gives the host address.
+	// 0: area 3, not P4. 1: area 3 (P4's 0xEC-0xEF window counts as RAM). 2 (8C PREFIX): the 64-bit register >> 24 is
+	// prefix, else cold; one addis gives the host address. 3 (PAGE FAULT): fm_emit_win, or 1 where an op faulted.
 	u8 guard;
 	u8 prefix;          // guard 2: 0x8C, or 0x0C in a block at 0x0C...
 	bool sched;         // FORMS
@@ -209,6 +209,48 @@ static ppc_label* fm_emit(const FmForm& f, const FmAcc& a, void** done)
 	*done = emit_GetCCPtr();
 	fm_ext(a);
 	return cold;
+}
+
+// Row JIT Fastmem PAGE FAULT (ps3_pfmem.h): FM_BASE_REG's top 3 bits are the window, rlwimi puts the SH4 address under
+// them, and the access has no check. *site: its first word. Returns its words (a pair's second one can fault too).
+static inline u32 fm_emit_win(const FmAcc& a, u32** site, void** done)
+{
+	const bool pair = a.kind & 1;
+	ppc_rlwimix(FM_BASE_REG, a.areg, 0, 3, 31, 0);
+	if (!pair && a.sz < 4)
+		ppc_xori(FM_BASE_REG, FM_BASE_REG, 4 - a.sz);
+	*site = (u32*)emit_GetCCPtr();
+	FmAcc h = a;
+	h.rt = FM_BASE_REG;
+	// Word 1 of an integer pair read first: word 0 may be the address register, which the cold path reads.
+	const u32 k = pair && a.kind == 1 && !a.fpr;
+	fm_word(h, k);
+	if (pair)
+		fm_word(h, k ^ 1);
+	*done = emit_GetCCPtr();
+	fm_ext(a);
+	return pair ? 2 : 1;
+}
+
+// The start of that access's cold path: a RAM address (a site that meets both kinds) runs the same words here, as
+// FM_BASE_REG still holds the address. A pair tests its second word, which can be past RAM's end. The caller adds the
+// branch to done; returns the branch any other address takes.
+static inline ppc_label* fm_emit_win_ram(u32 areg, u32 disp, const u32* site, u32 words)
+{
+	u32 ea = areg;
+	disp += (words - 1) * 4;
+	if (disp)
+	{
+		ppc_addi(ppc_r12, areg, disp);
+		ea = ppc_r12;
+	}
+	ppc_rlwinmx(ppc_r0, ea, 6, 29, 31, 0);
+	ppc_cmpli(ppc_cr0, ppc_r0, 3, 0);
+	ppc_label* other = ppc_CreateLabel();
+	ppc_bcx(BO_FALSE, BI_CR0_EQ, 0, 0, 0);
+	for (u32 i = 0; i < words; i++)
+		ppc_emit(site[i]);
+	return other;
 }
 
 // JIT SCHEDULE FORMS: a guessed store-queue store, its test and host address side by side (ps3_jit_sq.h's

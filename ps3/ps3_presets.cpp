@@ -47,7 +47,7 @@ int g_jit_mac_preset       = 0;
 int g_jit_div32_preset     = 1;   // 1 = a matched division as a 64/32 divide in one's complement, as hw (5.38, HW)
 int g_jit_pcrel_preset     = 0;   // 1 = mova / PC-relative loads via interpreter
 int g_jit_dynends_preset   = 0;   // 1 = no static block linking
-int g_jit_fastmem_preset   = 1;   // 1 = inline main-RAM window in the JIT
+int g_jit_fastmem_preset   = 2;   // 1 = inline main-RAM window in the JIT, 2 = PAGE FAULT (ps3_pfmem.h)
 // Bisect knob: bit N forces every SH4 opcode whose top nibble is N through the
 // interpreter, leaving the rest of the JIT exactly at baseline.
 int g_jit_ifb_mask         = 0;

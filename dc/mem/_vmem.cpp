@@ -8,6 +8,7 @@
 #include "dc/sh4/rec_v2/ccall_census.h"
 #if HOST_OS == OS_PS3
 #include <malloc.h>
+#include "ps3/ps3_pfmem.h"
 #endif
 
 // ---- Constants ----
@@ -384,12 +385,19 @@ void _vmem_term()
 // ---- Memory reservation ----
 #if HOST_OS == OS_PS3
 static u8* ps3_dc_mem;
+extern "C" int get_jit_fastmem_preset();
 
 bool _vmem_reserve()
 {
+    // Row JIT Fastmem PAGE FAULT: RAM goes into its own window, where the mirrors take the pad's place.
+    u8* window_ram = 0;
+    const bool window = get_jit_fastmem_preset() == 2 && ps3_pfmem_reserve(RAM_SIZE, &window_ram);
+    if (!window && ps3_pfmem_window())
+        ps3_pfmem_release();   // opened at the start, then the row changed
+
     // 64 KB alignment is required by _vmem_map_block. RAM is last; the 4 KB pad after it takes a JIT SHORT FORMS
     // access whose folded displacement runs past the 16 MB mirror's end.
-    const u32 total = ARAM_SIZE + VRAM_SIZE + RAM_SIZE;
+    const u32 total = ARAM_SIZE + VRAM_SIZE + (window ? 0 : RAM_SIZE);
     ps3_dc_mem = (u8*)memalign(65536, total + 4096);
     if (!ps3_dc_mem)
     {
@@ -408,7 +416,7 @@ bool _vmem_reserve()
     ram_alloc += VRAM_SIZE;
 
     mem_b.size = RAM_SIZE;
-    mem_b.data = ram_alloc;
+    mem_b.data = window ? window_ram : ram_alloc;
 
     printf("[vmem] DC memory %p (%u KB)\n", ps3_dc_mem, total / 1024u);
     return true;
@@ -420,5 +428,7 @@ void _vmem_release()
 #if HOST_OS == OS_PS3
     free(ps3_dc_mem);
     ps3_dc_mem = 0;
+    if (ps3_pfmem_window())
+        ps3_pfmem_release();
 #endif
 }

@@ -85,6 +85,10 @@ $(BUILD)/ps3/ps3_rsxwatch.o: CFLAGS += -mminimal-toc
 $(BUILD)/ps3/ps3_rsxd.o: CXXFLAGS += -mminimal-toc
 # G21 SB_SFRES log: a debug log, so its rings and texts take one TOC entry.
 $(BUILD)/ps3/ps3_sfres.o: CXXFLAGS += -mminimal-toc
+# The page-fault probe runs once, so its state and texts take one TOC entry.
+$(BUILD)/ps3/ps3_fmprobe.o: CXXFLAGS += -mminimal-toc
+# ps3_pfmem.cpp: JIT Fastmem PAGE FAULT, once at boot and once per faulting access.
+$(BUILD)/ps3/ps3_pfmem.o: CXXFLAGS += -mminimal-toc
 
 # --no-multi-toc: a split TOC emits r2off stubs that hang the PS3 at boot.
 # --wrap: stdout has no console; ps3/ps3_main.cpp sends it to the UDP log.
