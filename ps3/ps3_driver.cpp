@@ -185,6 +185,7 @@ void ppc_jump(void* code)
 }
 template<typename T> void ppc_jump(T* dst) { return ppc_jump((void*)dst); }
 #include "ps3/ps3_jit_tpoll.h"   // needs the two above
+#include "ps3/ps3_jit_nlloop.h"
 
 void ppc_call_and_jump(void* code)
 {
@@ -355,6 +356,12 @@ static u32 s_idle_n;
 // Row JIT TIMER SKIP, latched when the main loop is emitted: 32-bit reads that reach C go through this stub.
 extern "C" int get_jit_timer_skip_preset();
 static struct { TpState st; u32 reads, skips, pauses; void* stub; } s_tp __attribute__((aligned(128)));
+
+// Row JIT NL LOOP (ps3_nlloop.cpp): the native call at the head of the NAOMI library's specular loop.
+extern "C" int get_jit_nl_loop_preset();
+extern "C" bool nl_loop_match(u32 pc);
+extern "C" u32 nl_loop_call(u32 cycles, u32 pc);
+extern "C" void nl_loop_dump(double seconds);
 
 // JIT T COPY (plan 5.26). jcond sites compiled since boot, for the [tcopy] line: T already in djump, moved from
 // rarg0 (T FORWARD), loaded from sr_T, and loaded although a writer was armed (its store was not inline).
@@ -2502,6 +2509,9 @@ extern "C" void hotblocks_dump(double seconds,double vt_k)
 			       (double)pauses*TP_PAUSE/seconds,s_tp.st.site);
 	}
 
+	if (seconds>0.0)
+		nl_loop_dump(seconds);
+
 	// P99, P100: blocks compiled since boot with the rows' work; cycles: the scheduler's estimate before and after.
 	static u32 jo_last;
 	if ((s_jo.split || s_jo.shortf || s_jo.sched) && s_jo.blocks!=jo_last)
@@ -3687,6 +3697,37 @@ static void emit_cycle_exit(const DecodedBlock* block,DynarecCodeEntry* rv)
 		ppc_jump(loop_do_update_write);
 }
 
+// Row JIT NL LOOP, before the block bills its cycles: the native loop takes the strips as far as it can. When nothing
+// ran, or cycles are left at the loop head, the block's own code follows.
+static void emit_nl_loop(const DecodedBlock* block,DynarecCodeEntry* rv)
+{
+	emit_prof(block->start);
+	reg_flush_all();
+	reg_flush_all_fpu();
+	ppc_clrldi32(ppc_rarg0,ppc_cycles);
+	ppc_li(ppc_rarg1,block->start);
+	ppc_call_c(&nl_loop_call);
+	ppc_cmpi(ppc_cr0,ppc_rrv0,0,0);
+	ppc_label* none=ppc_CreateLabel();
+	ppc_bcx(BO_TRUE,BI_CR0_EQ,0,0,0);
+	reg_reload_all();
+	reg_reload_all_fpu();
+	ppc_rlwinmx(ppc_rarg1,ppc_rrv0,30,2,31,0);	// the cycles it used
+	ppc_subfx(ppc_cycles,ppc_rarg1,ppc_cycles,0,0);
+	ppc_rlwinmx(ppc_rarg0,ppc_rrv0,0,30,31,0);
+	ppc_cmpi(ppc_cr0,ppc_rarg0,NL_RTS,0);
+	ppc_label* head=ppc_CreateLabel();
+	ppc_bcx(BO_FALSE,BI_CR0_EQ,0,0,0);
+	exit_static(block,block->start+NL_DONE);
+	head->MarkLabel();
+	ppc_cmpi(ppc_cr0,ppc_cycles,0,0);
+	ppc_label* left=ppc_CreateLabel();
+	ppc_bcx(BO_FALSE,BI_CR0_LT,0,0,0);
+	emit_cycle_exit(block,rv);
+	left->MarkLabel();
+	none->MarkLabel();
+}
+
 // JIT SCHEDULE + LIST: the body [lo, now) reordered between anchors; the cold paths' joins start regions.
 static void sched_body(u32* lo)
 {
@@ -3939,6 +3980,8 @@ DynarecCodeEntry* ngen_Compile(DecodedBlock* block,bool force_checks)
 	ColdReset();          // mem-op cold (slow) fragments deferred to block end
 	s_r11.hi=0;           // P102: no C call of this block sets r11 until the block's bias is known
 	s_r11.set=false;
+	if (get_jit_nl_loop_preset() && !s_jm && nl_loop_match(block->start))
+		emit_nl_loop(block,rv);
 	ngen_Begin(block,force_checks);
 	// MMU JIT (P38): SR.FD set, with an FPU op in the block: the FPU-disabled exception at its start (Flycast). The
 	// decoder compiles no such block with FD set; this one ran before with FD clear.
@@ -5933,9 +5976,9 @@ static void ps3_jit_dump_toggles()
 	       get_jit_idle_rule_preset(), get_jit_pr_moves_preset(), get_jit_rm_any_preset(), get_jit_idle_hash_preset(),
 	       get_jit_sq_copy_preset(), get_jit_x30_fwd_preset(), get_jit_task_idle_preset(), get_jit_auto_checks_preset(),
 	       get_jit_ta_slot_preset());
-	printf("[jitcfg] coldsplit=%d shortforms=%d schedule=%d paircalls=%d sbp=%d timerskip=%d\n", get_jit_cold_split_preset(),
+	printf("[jitcfg] coldsplit=%d shortforms=%d schedule=%d paircalls=%d sbp=%d timerskip=%d nlloop=%d\n", get_jit_cold_split_preset(),
 	       get_jit_short_forms_preset(), get_jit_schedule_preset(), get_jit_pair_calls_preset(), get_jit_sbp_preset(),
-	       get_jit_timer_skip_preset());
+	       get_jit_timer_skip_preset(), get_jit_nl_loop_preset());
 }
 
 // Plan 5.40 probe, once at boot: what FPSCR.NI does on this PPE to a denormal result and operand, and what each

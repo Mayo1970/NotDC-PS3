@@ -211,6 +211,7 @@ int g_jit_cold_split_preset = 2;  // 1 = cold paths to the code cache's top, a `
 int g_jit_short_forms_preset = 3; // 1 = 2-op RAM check, 2 = 8C PREFIX (P101), 3 = 8C BASE REG (P102, Matt: ON); fold disp
 int g_jit_schedule_preset  = 2;   // 1 = FORMS: RAM check and address side by side; 2 = + LIST: blocks reordered (Matt: ON)
 int g_jit_timer_skip_preset = 0;  // 1 = timer reads that find the SH4 in the same state end the timeslice
+int g_jit_nl_loop_preset   = 1;   // 1 = the NAOMI library's specular strip loop runs as native code (DOA2, G27 step 4; Matt: ON)
 int g_jit_pair_calls_preset = 1;  // 1 = a 64-bit access to device memory passes its u64 as ELFv1 wants; 0 writes 0 (P105, Matt: FIXED)
 // OPTIMIZATION_PLAN section 7, bundle 10 (Controllers): 0 is the old path; a row is off until it is cleared on hardware.
 int g_stick_deadzone_preset = 0;  // 1 = a radial stick dead zone of 10% with a rescale, magnitude capped at 128, as Flycast (P84)
@@ -548,6 +549,7 @@ static const CfgItem s_items[] = {
 	{ "JitShortForms", &g_jit_short_forms_preset },
 	{ "JitSchedule",   &g_jit_schedule_preset },
 	{ "JitTimerSkip",  &g_jit_timer_skip_preset },
+	{ "JitNlLoop",     &g_jit_nl_loop_preset },
 	{ "JitPairCalls",  &g_jit_pair_calls_preset },
 	{ "JitSmcGuard",   &g_jit_smc_preset },
 	{ "JitSqCopy",     &g_jit_sq_copy_preset },
@@ -1287,6 +1289,7 @@ int get_jit_cold_split_preset() { return g_jit_cold_split_preset; }
 int get_jit_short_forms_preset() { return g_jit_short_forms_preset; }
 int get_jit_schedule_preset()  { return g_jit_schedule_preset; }
 int get_jit_timer_skip_preset() { return g_jit_timer_skip_preset; }
+int get_jit_nl_loop_preset()   { return g_jit_nl_loop_preset; }
 int get_jit_pair_calls_preset() { return g_jit_pair_calls_preset; }
 // OPTIMIZATION_PLAN section 7, bundle 15: read once at boot, by nullDC.cpp and by GetRTC_now().
 int get_flash_defaults_preset() { return g_flash_defaults_preset; }

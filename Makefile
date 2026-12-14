@@ -89,6 +89,8 @@ $(BUILD)/ps3/ps3_sfres.o: CXXFLAGS += -mminimal-toc
 $(BUILD)/ps3/ps3_fmprobe.o: CXXFLAGS += -mminimal-toc
 # ps3_pfmem.cpp: JIT Fastmem PAGE FAULT, once at boot and once per faulting access.
 $(BUILD)/ps3/ps3_pfmem.o: CXXFLAGS += -mminimal-toc
+# Row JIT NL LOOP: one TOC entry; only the fused operations its source names, or the results differ from the JIT.
+$(BUILD)/ps3/ps3_nlloop.o: CXXFLAGS += -mminimal-toc -ffp-contract=off
 
 # --no-multi-toc: a split TOC emits r2off stubs that hang the PS3 at boot.
 # --wrap: stdout has no console; ps3/ps3_main.cpp sends it to the UDP log.

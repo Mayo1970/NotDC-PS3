@@ -686,6 +686,8 @@ static Option s_jit[] = {
 	  "FORMS: RAM check and address side by side. + LIST: block ops reordered for the PPE (P100). Set before boot." },
 	{ "JIT TIMER SKIP",  &g_jit_timer_skip_preset, OPT_CHOICE, k_onoff,    0, 0,0,0, NULL,
 	  "A loop that only waits for the SH4 timer ends the timeslice. Set before boot." },
+	{ "JIT NL LOOP",     &g_jit_nl_loop_preset,   OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
+	  "Sega's NAOMI library vertex loop runs as native code (Dead or Alive 2). Set before boot." },
 	{ "JIT PAIR CALLS",  &g_jit_pair_calls_preset, OPT_CHOICE, k_div32,    0, 0,0,0, NULL,
 	  "FIXED: 64-bit fmov to and from device memory (palette, sound RAM) keeps its data (P105). Set before boot." },
 	{ "JIT SMC Guard",   &g_jit_smc_preset,       OPT_CHOICE, k_smcguard,  0, 0,0,0, NULL,

@@ -1608,6 +1608,32 @@ void ps3ta_store_dma(u32* data, u32 size)
 	while (p <= end);
 }
 
+// Row JIT NL LOOP (ps3_nlloop.cpp): where a run of 32-byte vertices sent to SQ address dest goes, and how many fit.
+// 0: the next record is not a plain TA vertex, so the JIT's flush must take it.
+u32* ps3ta_run_begin(u32 dest, u32* room)
+{
+	const TaContext* c = s_ta;
+	if ((dest >> 26) != 0x38 || (dest & 0x0180001F) || !g_ta_sq_direct_preset || !s_flat_ok || mmucr_at() ||
+	    CCN_QACR0.Area != 4 || CCN_QACR1.Area != 4 || s_fsm_state != TAS_P32 || !c->raw)
+		return 0;
+	*room = std::min((TA_RAW_SIZE - c->raw_used) / 32, (0x00800000 - (dest & 0x007FFFFF)) / 32);
+	return (u32*)(c->raw + c->raw_used);
+}
+
+// n vertices are in place. A vertex leaves the store state as it is.
+void ps3ta_run_end(u32 n)
+{
+	TaContext* c = s_ta;
+	c->raw_used += n * 32;
+	ta_slot_sync();
+	if (!s_peak_frame)
+		raw_note_peak(c);
+	spe_note(c);
+	TaCalls += n;
+	// The probe samples when calls meets next, so the count stops one short of it.
+	g_ta_split.calls += std::min(n, g_ta_split.next - g_ta_split.calls - 1);
+}
+
 // P50: SPG gives a new text once a second on the SH4 thread; the draw reads the slot that was finished last.
 static char s_fps_text[2][64];
 static volatile u32 s_fps_slot;
