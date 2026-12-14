@@ -1,15 +1,18 @@
-// Rows JIT WAIT RULE and JIT CRI IDLE: the JIT's side of dc/sh4/rec_v2/idle_wait.h, and the log.
+// Rows JIT WAIT RULE (+ MMU) and JIT CRI IDLE: the JIT's side of dc/sh4/rec_v2/idle_wait.h, and the log.
 #include <stdio.h>
 
 #include "types.h"
 #include "dc/mem/sh4_mem.h"
 #include "dc/mem/sb.h"
 #include "dc/sh4/sh4_fullmmu.h"
+#include "dc/sh4/sh4_mmu_jit.h"
 #include "dc/sh4/sh4_interpreter.h"
 #include "dc/sh4/sh4_registers.h"
 #include "dc/sh4/rec_v2/idle_wait.h"
 
 extern u32 update_cnt;
+extern "C" int get_jit_wait_rule_preset();
+extern "C" int get_jit_wait_mmu_preset();
 
 #define WAIT_RUNS  256     // update runs a skip takes at most, ~9 ms of emulated time
 #define WAIT_LINES 24
@@ -49,18 +52,23 @@ static u32 bus_read(u32 a, u32 size)
 }
 
 static u16 bus_code(u32 a) { return ReadMem16(a); }
-static const IwBus s_bus = { bus_kind, bus_read, bus_code };
+static const IwBus s_bus = { bus_kind, bus_read, bus_code, 0 };
+// The MMU JIT (Windows CE): a proof keeps physical addresses, so a skip needs no translation.
+static const IwBus s_bus_mmu = { bus_kind, bus_read, bus_code, jx_wait_phys };
 
 // From the main loop after an update without an interrupt, with the GPRs in Sh4cntx and next_pc a block's start. In a
 // loop that only waits, time goes on here to the next interrupt or change of its memory. Returns the last update's result.
 extern "C" int wait_rule_poll()
 {
-	if (g_jit_mmu)
+	if (!(g_jit_mmu ? get_jit_wait_mmu_preset() : get_jit_wait_rule_preset()))
 		return 0;
+	const IwBus& bus = g_jit_mmu ? s_bus_mmu : s_bus;
+	// A process switch, a changed page or an I-cache flush: the same pc can be other code.
+	const u32 space = g_jit_mmu ? jmmu_dkey() ^ g_jdgen << 16 : 0;
 	const u32 pc = next_pc, run = ++s_iw.run;
 	IwEnt& e = iw_find(s_iw.ent, pc, run);
 	IwProof& p = s_iw.proof;
-	const bool known = p.ops && p.pc == pc && run - s_iw.used < 4096;	// an old proof may be another program's
+	const bool known = p.ops && p.pc == pc && p.space == space && run - s_iw.used < 4096;	// an old proof may be another program's
 	if (!known && !iw_candidate(e, pc, run))
 		return 0;
 
@@ -73,16 +81,17 @@ extern "C" int wait_rule_poll()
 	g.m_l = macl;
 	g.g_b = gbr;
 	g.s_r = sr.status & 0x700083F2;
-	if (!known || memcmp(&p.regs, &g, sizeof(g)) || !iw_memory_same(p, s_bus))
+	if (!known || memcmp(&p.regs, &g, sizeof(g)) || !iw_memory_same(p, bus))
 	{
 		if (known && !iw_candidate(e, pc, run))
 			return 0;
 		s_iw.tries++;
-		if (!iw_prove(s_iw.work, p, g, pc, s_bus))
+		if (!iw_prove(s_iw.work, p, g, pc, bus))
 		{
 			s_iw.discards += iw_failed(e, run);
 			return 0;
 		}
+		p.space = space;
 		e.fails = 0;
 		e.good = 1;
 		s_iw.proofs++;
@@ -103,7 +112,7 @@ extern "C" int wait_rule_poll()
 		Sh4cntx.sys_elapsed += n;
 		s_iw.slices += n;
 		rv = UpdateSystem_gate();
-		if (!iw_memory_same(p, s_bus))
+		if (!iw_memory_same(p, bus))
 			break;
 	}
 	return rv;

@@ -36,3 +36,8 @@ void jx_fast_after_write(u32 pa, u32 v);
 // Row MMU Pref JIT: a block's pref, 0 or the exception code. The halfword at a virtual address for a log, no exception.
 u32 jx_pref(u32 dest);
 bool jx_peek16(u32 va, u16& v);
+// Row JIT D3D LOOPS: where a pref to dest goes when jx_pref's fast path takes it, else ~0.
+u32 jx_sq_phys(u32 dest);
+// Row JIT WAIT RULE MMU: va's physical address with no exception, or ~0. acc: 0 read, 1 write, 2 fetch. A page needs
+// MMU Model FAST.
+u32 jx_wait_phys(u32 va, u32 acc);

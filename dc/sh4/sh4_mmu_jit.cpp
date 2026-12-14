@@ -518,6 +518,16 @@ void jmmu_wr64(u32 va, u64 v)
 	}
 }
 
+bool jmmu_page(u32 va)
+{
+	const u32 pa = jx_wait_phys(va, 0);
+	if (pa == 0xFFFFFFFF || !jmmu_at() || !jtc_host(pa))
+		return false;
+	const u32 region = va >> 29;
+	jtc_fill(va, pa, 0, region == 4 || region == 5 || region == 7 ? -1 : 64);
+	return true;
+}
+
 // Row MMU Pref JIT: a block's pref to the store queues; a fault is left as for a data access.
 u32 jmmu_pref(u32 dest)
 {

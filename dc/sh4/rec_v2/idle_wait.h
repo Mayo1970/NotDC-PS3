@@ -16,7 +16,11 @@ struct IwBus
 	int (*kind)(u32 addr);
 	u32 (*read)(u32 addr, u32 size);
 	u16 (*code)(u32 addr);     // addr is IW_RAM
+	u32 (*phys)(u32 addr, u32 acc);	// row JIT WAIT RULE MMU: the other three take its result; 0 = no translation
 };
+
+// acc, as sh4_mmu_int.cpp's AC_R, AC_W, AC_I. An address without a translation is ~0, which kind() calls IW_NO.
+enum { IW_ACC_R, IW_ACC_W, IW_ACC_I };
 
 // FPU state, the banks and VBR are not here: an op that changes them ends the proof. The names keep clear of the
 // register macros of sh4_registers.h.
@@ -29,6 +33,7 @@ struct IwProof
 {
 	IwRegs regs;
 	u32 pc, ops, seen_n;       // ops 0: no proof
+	u32 space;                 // the caller's: the translations it was made with
 	IwSeen seen[IW_SEEN];
 };
 
@@ -43,6 +48,7 @@ struct IwRun
 };
 
 static inline u32 iw_ram_word(u32 a) { return 0x0C000000u | (a & 0x00FFFFFCu); }
+static inline u32 iw_phys(const IwRun& w, u32 a, u32 acc) { return w.bus->phys ? w.bus->phys(a, acc) : a; }
 static inline u32 iw_mask(u32 size) { return size == 4 ? 0xFFFFFFFFu : size == 2 ? 0xFFFFu : 0xFFu; }
 
 static inline IwSeen* iw_stored(IwRun& w, u32 word)
@@ -55,6 +61,7 @@ static inline IwSeen* iw_stored(IwRun& w, u32 word)
 
 static inline u32 iw_load(IwRun& w, u32 a, u32 size)
 {
+	a = iw_phys(w, a, IW_ACC_R);
 	const int kind = (a & (size - 1)) ? IW_NO : w.bus->kind(a);
 	if (kind == IW_NO)
 	{
@@ -93,6 +100,7 @@ static inline u32 iw_load(IwRun& w, u32 a, u32 size)
 
 static inline void iw_store(IwRun& w, u32 a, u32 v, u32 size)
 {
+	a = iw_phys(w, a, IW_ACC_W);
 	if ((a & (size - 1)) || w.bus->kind(a) != IW_RAM)
 	{
 		w.bad = true;
@@ -116,10 +124,13 @@ static inline void iw_store(IwRun& w, u32 a, u32 v, u32 size)
 	s->mask |= mask;
 }
 
+// SR.MD: an SR op of user mode is illegal (the MMU engine raises it).
+static inline bool iw_priv(const IwRun& w) { return (w.g.s_r & 0x40000000u) != 0; }
+
 // SR may change in T and IMASK only. The turn's lowest IMASK must be the loop's own, so no interrupt waits unseen.
 static inline void iw_set_sr(IwRun& w, u32 v)
 {
-	if ((v ^ w.g.s_r) & 0x70008302u)
+	if (((v ^ w.g.s_r) & 0x70008302u) || !iw_priv(w))
 		w.bad = true;
 	w.g.s_r = (w.g.s_r & ~0xF0u) | (v & 0xF0u);
 	w.g.t = v & 1;
@@ -141,7 +152,7 @@ static inline void iw_op(IwRun& w, u32 op, u32 pc)
 		switch (d)
 		{
 		case 0x2:
-			if (m == 0) r_[n] = g.s_r | g.t;
+			if (m == 0 && iw_priv(w)) r_[n] = g.s_r | g.t;
 			else if (m == 1) r_[n] = g.g_b;
 			else w.bad = true;
 			return;
@@ -254,7 +265,7 @@ static inline void iw_op(IwRun& w, u32 op, u32 pc)
 		case 0x02: iw_store(w, rn - 4, g.m_h, 4); r_[n] = rn - 4; return;
 		case 0x12: iw_store(w, rn - 4, g.m_l, 4); r_[n] = rn - 4; return;
 		case 0x22: iw_store(w, rn - 4, g.p_r, 4); r_[n] = rn - 4; return;
-		case 0x03: iw_store(w, rn - 4, g.s_r | g.t, 4); r_[n] = rn - 4; return;
+		case 0x03: if (!iw_priv(w)) break; iw_store(w, rn - 4, g.s_r | g.t, 4); r_[n] = rn - 4; return;
 		case 0x13: iw_store(w, rn - 4, g.g_b, 4); r_[n] = rn - 4; return;
 		case 0x06: r_[n] = rn + 4; g.m_h = iw_load(w, rn, 4); return;
 		case 0x16: r_[n] = rn + 4; g.m_l = iw_load(w, rn, 4); return;
@@ -337,6 +348,7 @@ static inline void iw_op(IwRun& w, u32 op, u32 pc)
 
 static inline u32 iw_fetch(IwRun& w, u32 pc)
 {
+	pc = iw_phys(w, pc, IW_ACC_I);
 	if ((pc & 1) || w.bus->kind(pc) != IW_RAM)
 	{
 		w.bad = true;

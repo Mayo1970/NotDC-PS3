@@ -184,10 +184,12 @@ extern int g_jit_short_forms_preset;
 extern int g_jit_schedule_preset;
 extern int g_jit_timer_skip_preset;
 extern int g_jit_wait_rule_preset;
+extern int g_jit_wait_mmu_preset;
 extern int g_jit_cri_idle_preset;
 extern int g_jit_load_clear_preset;
 extern int g_jit_nl_loop_preset;
 extern int g_jit_nl_loop08_preset;
+extern int g_jit_dd_loop_preset;
 extern int g_jit_pair_calls_preset;
 extern "C" int g_jit_ccalls_preset;   // dc/sh4/rec_v2/shil.cpp
 // Bundle 10 (plan section 7), the CONTROLS page. g_pad_map: PADBTN_COUNT entries (ps3_padmap.h).

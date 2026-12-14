@@ -1102,13 +1102,19 @@ static u32 __attribute__((noinline)) jx_pref_slow(u32 dest)
 	return 0;
 }
 
+u32 jx_sq_phys(u32 dest)
+{
+	u32 p;
+	return g_mmu_fast && at_on() && (dest >> 26) == 0x38 && !(dest & 3) && (sr.MD || !MMUCR_SQMD(CCN_MMUCR.reg_data)) &&
+	       fast_try(dest, AC_SQ, p) ? p : 0xFFFFFFFF;
+}
+
 // pref from a JIT block (row MMU Pref JIT): 0, or the exception code (TEA, PTEH set). A store queue page in MMU Model
 // FAST's table needs no setjmp; any other case is pref_at's.
 u32 jx_pref(u32 dest)
 {
-	u32 p;
-	if (g_mmu_fast && at_on() && (dest >> 26) == 0x38 && !(dest & 3) && (sr.MD || !MMUCR_SQMD(CCN_MMUCR.reg_data)) &&
-	    fast_try(dest, AC_SQ, p))
+	const u32 p = jx_sq_phys(dest);
+	if (p != 0xFFFFFFFF)
 	{
 		pref_flush(p & ~31u, dest);
 		return 0;
@@ -1132,6 +1138,17 @@ bool jx_peek16(u32 va, u16& v)
 		return true;
 	}
 	return mmu_peek16(va, v);
+}
+
+// xlat_data without its exceptions, for a turn on a copy of the SH4: the FAST table's page is what the JIT uses too.
+u32 jx_wait_phys(u32 va, u32 acc)
+{
+	u32 pa = va;
+	if (!at_on())
+		return va;
+	if (!sr.MD && (va & 0x80000000))
+		return 0xFFFFFFFF;
+	return !jx_translated(va) || (g_mmu_fast && fast_try(va, acc, pa)) ? pa : 0xFFFFFFFF;
 }
 
 bool jx_fpu_op(u32 op) { return fpu_op(op); }

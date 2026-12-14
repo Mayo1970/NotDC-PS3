@@ -1608,16 +1608,23 @@ void ps3ta_store_dma(u32* data, u32 size)
 	while (p <= end);
 }
 
-// Row JIT NL LOOP (ps3_nlloop.cpp): where a run of 32-byte vertices sent to SQ address dest goes, and how many fit.
-// 0: the next record is not a plain TA vertex, so the JIT's flush must take it.
-u32* ps3ta_run_begin(u32 dest, u32* room)
+// Rows JIT NL LOOP (ps3_nlloop.cpp) and JIT D3D LOOPS (ps3_ddloop.cpp): where a run of 32-byte vertices sent to the
+// physical address pa goes, and how many fit. 0: the next record is not a plain TA vertex, so the JIT's flush must take it.
+u32* ps3ta_run_at(u32 pa, u32* room)
 {
 	const TaContext* c = s_ta;
-	if ((dest >> 26) != 0x38 || (dest & 0x0180001F) || !g_ta_sq_direct_preset || !s_flat_ok || mmucr_at() ||
-	    CCN_QACR0.Area != 4 || CCN_QACR1.Area != 4 || s_fsm_state != TAS_P32 || !c->raw)
+	if ((pa & 0x1F) || !sqw_mmu_ta(pa) || s_fsm_state != TAS_P32 || !c->raw)
 		return 0;
-	*room = std::min((TA_RAW_SIZE - c->raw_used) / 32, (0x00800000 - (dest & 0x007FFFFF)) / 32);
+	*room = std::min((TA_RAW_SIZE - c->raw_used) / 32, (0x00800000 - (pa & 0x007FFFFF)) / 32);
 	return (u32*)(c->raw + c->raw_used);
+}
+
+// The same for the store queue address dest, without the MMU.
+u32* ps3ta_run_begin(u32 dest, u32* room)
+{
+	if ((dest >> 26) != 0x38 || mmucr_at() || CCN_QACR0.Area != 4 || CCN_QACR1.Area != 4)
+		return 0;
+	return ps3ta_run_at(0x10000000 | (dest & 0x01FFFFFF), room);
 }
 
 // n vertices are in place. A vertex leaves the store state as it is.

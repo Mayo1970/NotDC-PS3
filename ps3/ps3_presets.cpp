@@ -213,10 +213,12 @@ int g_jit_short_forms_preset = 3; // 1 = 2-op RAM check, 2 = 8C PREFIX (P101), 3
 int g_jit_schedule_preset  = 2;   // 1 = FORMS: RAM check and address side by side; 2 = + LIST: blocks reordered (Matt: ON)
 int g_jit_timer_skip_preset = 0;  // 1 = timer reads that find the SH4 in the same state end the timeslice
 int g_jit_wait_rule_preset = 0;   // 1 = a loop proven to only wait skips to the next interrupt or change (idle_wait.h)
+int g_jit_wait_mmu_preset  = 1;   // 1 = JIT WAIT RULE's proof on the MMU JIT (Windows CE), by MMU Model FAST (HW; Matt: ON)
 int g_jit_cri_idle_preset  = 1;   // 1 = an idle turn of the CRI library's idle thread skips 16 timeslices (HW; Matt: ON)
 int g_jit_load_clear_preset = 0;  // 1 = a code cache over half full is cleared in a loading screen (rec_v2/driver.cpp)
 int g_jit_nl_loop_preset   = 1;   // 1 = the NAOMI library's specular strip loop runs as native code (DOA2, G27 step 4; Matt: ON)
 int g_jit_nl_loop08_preset = 1;   // 1 = the specular strip loop of NAOMI library 0.8 runs as native code (VF3tb; HW; Matt: ON)
+int g_jit_dd_loop_preset   = 1;   // 1 = the draw and clip loops of Windows CE's Direct3D driver run as native code (HW; Matt: ON)
 int g_jit_pair_calls_preset = 1;  // 1 = a 64-bit access to device memory passes its u64 as ELFv1 wants; 0 writes 0 (P105, Matt: FIXED)
 // OPTIMIZATION_PLAN section 7, bundle 10 (Controllers): 0 is the old path; a row is off until it is cleared on hardware.
 int g_stick_deadzone_preset = 0;  // 1 = a radial stick dead zone of 10% with a rescale, magnitude capped at 128, as Flycast (P84)
@@ -556,10 +558,12 @@ static const CfgItem s_items[] = {
 	{ "JitSchedule",   &g_jit_schedule_preset },
 	{ "JitTimerSkip",  &g_jit_timer_skip_preset },
 	{ "JitWaitRule",   &g_jit_wait_rule_preset },
+	{ "JitWaitMmu",    &g_jit_wait_mmu_preset },
 	{ "JitCriIdle",    &g_jit_cri_idle_preset },
 	{ "JitLoadClear",  &g_jit_load_clear_preset },
 	{ "JitNlLoop",     &g_jit_nl_loop_preset },
 	{ "JitNlLoop08",   &g_jit_nl_loop08_preset },
+	{ "JitDdLoop",     &g_jit_dd_loop_preset },
 	{ "JitPairCalls",  &g_jit_pair_calls_preset },
 	{ "JitSmcGuard",   &g_jit_smc_preset },
 	{ "JitSqCopy",     &g_jit_sq_copy_preset },
@@ -1301,10 +1305,12 @@ int get_jit_short_forms_preset() { return g_jit_short_forms_preset; }
 int get_jit_schedule_preset()  { return g_jit_schedule_preset; }
 int get_jit_timer_skip_preset() { return g_jit_timer_skip_preset; }
 int get_jit_wait_rule_preset() { return g_jit_wait_rule_preset; }
+int get_jit_wait_mmu_preset()  { return g_jit_wait_mmu_preset; }
 int get_jit_cri_idle_preset()  { return g_jit_cri_idle_preset; }
 int get_jit_load_clear_preset() { return g_jit_load_clear_preset; }
 int get_jit_nl_loop_preset()   { return g_jit_nl_loop_preset; }
 int get_jit_nl_loop08_preset() { return g_jit_nl_loop08_preset; }
+int get_jit_dd_loop_preset()   { return g_jit_dd_loop_preset; }
 int get_jit_pair_calls_preset() { return g_jit_pair_calls_preset; }
 // OPTIMIZATION_PLAN section 7, bundle 15: read once at boot, by nullDC.cpp and by GetRTC_now().
 int get_flash_defaults_preset() { return g_flash_defaults_preset; }

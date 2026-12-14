@@ -25,6 +25,8 @@ void jmmu_wr8(u32 va, u32 v);
 void jmmu_wr16(u32 va, u32 v);
 void jmmu_wr32(u32 va, u32 v);
 void jmmu_wr64(u32 va, u64 v);
+// Row JIT D3D LOOPS: va's read entry filled without an exception; false = no direct host page, or no translation.
+bool jmmu_page(u32 va);
 // Row MMU Pref JIT: a block's pref (jx_pref), 0 or its fault in g_jmmu_fault.
 u32 jmmu_pref(u32 dest);
 // An op on the MMU interpreter (jx_ifb), with the JTC checks after it: 1 = it raised an exception, now taken.

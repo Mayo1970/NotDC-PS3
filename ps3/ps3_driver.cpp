@@ -364,8 +364,14 @@ extern "C" int get_jit_nl_loop08_preset();
 extern "C" u32 nl_loop_match(u32 pc);
 extern "C" u32 nl_loop_call(u32 cycles, u32 pc);
 extern "C" void nl_loop_dump(double seconds);
+// Row JIT D3D LOOPS (ps3_ddloop.cpp): the native call at the heads of Windows CE's Direct3D loops.
+extern "C" int get_jit_dd_loop_preset();
+extern "C" u32 dd_loop_match(u32 pc, u32 delta, u32* done);
+extern "C" u32 dd_loop_call(u32 cycles, u32 pc, u32 head);
+extern "C" void dd_loop_dump(double seconds);
 // Rows JIT WAIT RULE and JIT CRI IDLE (ps3_idlewait.cpp).
 extern "C" int get_jit_wait_rule_preset();
+extern "C" int get_jit_wait_mmu_preset();
 extern "C" int get_jit_cri_idle_preset();
 extern "C" int get_jit_load_clear_preset();
 extern "C" int wait_rule_poll();
@@ -2563,6 +2569,7 @@ extern "C" void hotblocks_dump(double seconds,double vt_k)
 	if (seconds>0.0)
 	{
 		nl_loop_dump(seconds);
+		dd_loop_dump(seconds);
 		idle_wait_dump(seconds);
 	}
 
@@ -3782,6 +3789,49 @@ static void emit_nl_loop(const DecodedBlock* block,DynarecCodeEntry* rv,u32 done
 	none->MarkLabel();
 }
 
+// Row JIT D3D LOOPS, as emit_nl_loop: the native loop may also stop at another head of the loop, through next_pc.
+static void emit_dd_loop(const DecodedBlock* block,DynarecCodeEntry* rv,u32 head,u32 done)
+{
+	emit_prof(block->start);
+	reg_flush_all();
+	reg_flush_all_fpu();
+	ppc_clrldi32(ppc_rarg0,ppc_cycles);
+	ppc_li(ppc_rarg1,block->start);
+	ppc_clrldi32(ppc_rarg1,ppc_rarg1);
+	ppc_li(ppc_rarg2,head);
+	ppc_call_c(&dd_loop_call);
+	ppc_cmpi(ppc_cr0,ppc_rrv0,0,0);
+	ppc_label* none=ppc_CreateLabel();
+	ppc_bcx(BO_TRUE,BI_CR0_EQ,0,0,0);
+	reg_reload_all();
+	reg_reload_all_fpu();
+	ppc_rlwinmx(ppc_rarg1,ppc_rrv0,30,2,31,0);	// the cycles it used
+	ppc_subfx(ppc_cycles,ppc_rarg1,ppc_cycles,0,0);
+	ppc_rlwinmx(ppc_rarg0,ppc_rrv0,0,30,31,0);
+	ppc_cmpi(ppc_cr0,ppc_rarg0,2,0);
+	ppc_label* more=ppc_CreateLabel();
+	ppc_bcx(BO_FALSE,BI_CR0_EQ,0,0,0);
+	exit_static(block,done);
+	more->MarkLabel();
+	ppc_cmpi(ppc_cr0,ppc_rarg0,3,0);
+	ppc_label* own=ppc_CreateLabel();
+	ppc_bcx(BO_TRUE,BI_CR0_EQ,0,0,0);
+	ppc_sh_load(ppc_next_pc,reg_nextpc);
+	ppc_cmpi(ppc_cr0,ppc_cycles,0,0);
+	ppc_label* time=ppc_CreateLabel();
+	ppc_bcx(BO_FALSE,BI_CR0_LT,0,0,0);
+	ppc_jump(loop_do_update_write);
+	time->MarkLabel();
+	ppc_jump(loop_no_update);
+	own->MarkLabel();
+	ppc_cmpi(ppc_cr0,ppc_cycles,0,0);
+	ppc_label* left=ppc_CreateLabel();
+	ppc_bcx(BO_FALSE,BI_CR0_LT,0,0,0);
+	emit_cycle_exit(block,rv);
+	left->MarkLabel();
+	none->MarkLabel();
+}
+
 // JIT SCHEDULE + LIST: the body [lo, now) reordered between anchors; the cold paths' joins start regions.
 static void sched_body(u32* lo)
 {
@@ -4036,6 +4086,9 @@ DynarecCodeEntry* ngen_Compile(DecodedBlock* block,bool force_checks)
 	s_r11.set=false;
 	if (const u32 done=s_jm ? 0 : nl_loop_match(block->start))
 		emit_nl_loop(block,rv,done);
+	u32 dd_done;
+	if (const u32 head=s_jm_at ? dd_loop_match(block->start,g_dec_code_delta,&dd_done) : 0)
+		emit_dd_loop(block,rv,head,dd_done);
 	ngen_Begin(block,force_checks);
 	// MMU JIT (P38): SR.FD set, with an FPU op in the block: the FPU-disabled exception at its start (Flycast). The
 	// decoder compiles no such block with FD set; this one ran before with FD clear.
@@ -6030,10 +6083,10 @@ static void ps3_jit_dump_toggles()
 	       get_jit_idle_rule_preset(), get_jit_pr_moves_preset(), get_jit_rm_any_preset(), get_jit_idle_hash_preset(),
 	       get_jit_sq_copy_preset(), get_jit_x30_fwd_preset(), get_jit_task_idle_preset(), get_jit_auto_checks_preset(),
 	       get_jit_ta_slot_preset());
-	printf("[jitcfg] coldsplit=%d shortforms=%d schedule=%d paircalls=%d sbp=%d timerskip=%d nlloop=%d fmvx30=%d waitrule=%d criidle=%d loadclear=%d nlloop08=%d\n", get_jit_cold_split_preset(),
+	printf("[jitcfg] coldsplit=%d shortforms=%d schedule=%d paircalls=%d sbp=%d timerskip=%d nlloop=%d fmvx30=%d waitrule=%d waitmmu=%d criidle=%d loadclear=%d nlloop08=%d ddloop=%d\n", get_jit_cold_split_preset(),
 	       get_jit_short_forms_preset(), get_jit_schedule_preset(), get_jit_pair_calls_preset(), get_jit_sbp_preset(),
 	       get_jit_timer_skip_preset(), get_jit_nl_loop_preset(), get_jit_fmv_x30_preset(),
-	       get_jit_wait_rule_preset(), get_jit_cri_idle_preset(), get_jit_load_clear_preset(), get_jit_nl_loop08_preset());
+	       get_jit_wait_rule_preset(), get_jit_wait_mmu_preset(), get_jit_cri_idle_preset(), get_jit_load_clear_preset(), get_jit_nl_loop08_preset(), get_jit_dd_loop_preset());
 }
 
 // Plan 5.40 probe, once at boot: what FPSCR.NI does on this PPE to a denormal result and operand, and what each
@@ -6280,8 +6333,8 @@ void ngen_mainloop()
 				ppc_call_c(UpdateSystem_gate);
 			else
 				ppc_call_c(UpdateSystem_no_event);
-			// JIT WAIT RULE: without an interrupt, a loop that only waits skips ahead. It changes no GPR.
-			if (s_sys_gate && get_jit_wait_rule_preset())
+			// JIT WAIT RULE (+ MMU): without an interrupt, a loop that only waits skips ahead. It changes no GPR.
+			if (s_sys_gate && (get_jit_wait_rule_preset() || get_jit_wait_mmu_preset()))
 			{
 				ppc_cmpi(ppc_cr0,ppc_rrv0,0,0);
 				ppc_label* intr=ppc_CreateLabel();
