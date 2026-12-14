@@ -44,6 +44,9 @@ extern "C" void ifb_probe_dump(double seconds);
 extern "C" void hotblocks_dump(double seconds, double vt_k);
 // JIT IDLE RULE AUTO (ps3_driver.cpp): X3 BACKWARD or X30 by SPEED and the pacer's sleep, once a window.
 extern "C" void jit_idle_auto(double seconds, double speed, double sleep_s, double fps, double vt_k, double vbs);
+// JIT FMV X30 (ps3_driver.cpp): a video holds the idle AUTO rows at X30.
+extern "C" void jit_fmv_vblank();
+void rdv_LoadVblank();   // JIT LOAD CLEAR (dc/sh4/rec_v2/driver.cpp): what a loading screen looks like
 // C call-out census (dc/sh4/rec_v2/ccall_census.h). Takes vblanks/sec too,
 // so it can report the per-FRAME rate dave actually asked for.
 extern "C" void ccall_census_dump(double seconds, double vbs);
@@ -344,6 +347,8 @@ void FASTCALL libPvr_UpdatePvr(u32 cycles)
 
             rend_vblank();
             ps3_cheats_vblank();   // P36: once per frame, as Flycast's VBlank event
+            jit_fmv_vblank();   // no-op unless JIT FMV X30 is on
+            rdv_LoadVblank();
 
             // Update FPS display every 1 second
             double now = os_GetSeconds();

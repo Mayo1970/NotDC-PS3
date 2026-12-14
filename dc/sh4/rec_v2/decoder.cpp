@@ -10,6 +10,7 @@
 #include "decoder_opcodes.h"
 #include "idle_loop.h"
 #include "idle_hash.h"
+#include "idle_wait.h"
 #include "div32_match.h"
 
 #define NullAddress 0xFFFFFFFF
@@ -46,6 +47,7 @@ void DecodedBlock::Setup(u32 rpc)
 	BlockType=BET_SCL_Intr;
 	oplist.clear();
 
+	cri_idle=false;
 	has_store=false;
 	idle_loop=false;
 	idle_hash=false;
@@ -74,6 +76,7 @@ u32 g_dec_pr_moves, g_dec_rule_blocks, g_dec_rm23_blocks;
 // JIT IDLE HASH (bundle 8, way B): 0 off, 1 our list, 2 also Reicast's. Blocks that end the slice, since boot.
 extern "C" int get_jit_idle_hash_preset();
 extern "C" int get_jit_task_idle_preset();
+extern "C" int get_jit_cri_idle_preset();
 u32 g_dec_hash_blocks;
 
 struct
@@ -1467,6 +1470,12 @@ _end:
 	const int idle_hash_level=get_jit_idle_hash_preset();
 	const int task_idle=get_jit_task_idle_preset();
 	block.idle_hash=(u8)((idle_hash_level || task_idle) && !g_jit_mmu ? dec_idle_hash(idle_hash_level,task_idle) : 0);
+	if (get_jit_cri_idle_preset() && !g_jit_mmu)
+	{
+		block.cri_idle=cri_idle_rule(block.start,block.opcodes,[](u32 a) -> u16 { return ReadMem16(a); });
+		if (block.cri_idle)
+			printf("[criidle] found at %08X\n",block.start);
+	}
 	block.bill_plain=block.cycles;
 
 	//cycle tricks

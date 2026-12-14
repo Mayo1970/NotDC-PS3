@@ -49,6 +49,7 @@ public:
 
 	bool has_store;	// may write guest memory (plan 5.25)
 	bool idle_loop;	// idle-rule block whose backward branch closes a turn that keeps no state (plan 5.25)
+	bool cri_idle;	// the head of the CRI idle thread's loop (idle_wait.h, row JIT CRI IDLE)
 	u8 idle_hash;	// in a list of known wait loops: the timeslices the block drops, 0 = none (bundle 8, way B; 21)
 
 	// MMU JIT (P38): the decoder's op being decoded, copied into each op it emits; has_fpu: a block with an FPU op.

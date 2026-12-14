@@ -174,6 +174,7 @@ extern int g_jit_x30_fwd_preset;
 extern int g_jit_x30_fwd_now;
 extern int g_jit_task_idle_preset;
 extern int g_jit_auto_checks_preset;
+extern int g_jit_fmv_x30_preset;
 extern int g_jit_ta_slot_preset;
 extern int g_sh4_profile_preset;
 extern int g_rend_low_prio_preset;
@@ -182,6 +183,9 @@ extern int g_jit_cold_split_preset;
 extern int g_jit_short_forms_preset;
 extern int g_jit_schedule_preset;
 extern int g_jit_timer_skip_preset;
+extern int g_jit_wait_rule_preset;
+extern int g_jit_cri_idle_preset;
+extern int g_jit_load_clear_preset;
 extern int g_jit_nl_loop_preset;
 extern int g_jit_pair_calls_preset;
 extern "C" int g_jit_ccalls_preset;   // dc/sh4/rec_v2/shil.cpp

@@ -108,7 +108,7 @@ New behavior goes behind a menu row. Value 0 keeps the old path. Change the defa
 2. Add `{ "<Key>", &g_<name>_preset },` to `s_items` (saved in `[ps3]`), and to the list of its `[...cfg]` log line.
 3. Add an `Option` row to the page array in `ps3/ps3_menu.cpp` (`s_emu`, `s_jit`, `s_renderer`, ...).
 4. If the value can change while a game runs, add it to `k_live_opts`. If not, it applies at the next boot.
-5. Keep the row count under `MAX_INGAME_OPTS` (256). Above it, the last rows drop without an error.
+5. Keep the row count under `MAX_INGAME_OPTS` (288). Above it, the last rows drop without an error.
 
 Before you add a key or a row, or move a line, grep `misc/` for the text next to it. Many checks count exact source
 lines or cut regions between marker comments (`// <name>_check: begin` ... `end`). For example, `rtt_check` needs

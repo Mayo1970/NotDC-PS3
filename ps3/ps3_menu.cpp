@@ -676,6 +676,8 @@ static Option s_jit[] = {
 	  "An idle SDK task-loop turn skips 3 timeslices, LONG 16 (Shuffle, Border Down, Garou). Set before boot." },
 	{ "JIT AUTO CHECKS", &g_jit_auto_checks_preset, OPT_CHOICE, k_autochk, 0, 0,0,0, NULL,
 	  "FRAMES: AUTO tests frames and loads. + X3 TRY: an X3 try must give more frames than X30. Live." },
+	{ "JIT FMV X30",     &g_jit_fmv_x30_preset,   OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
+	  "While a video plays, the AUTO idle rows stay at X30, so it starts at full speed. Set before boot." },
 	{ "JIT TA SLOT",     &g_jit_ta_slot_preset,   OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
 	  "SQ stores also write the TA buffer, so the PREF reads nothing back (P87). Set before boot." },
 	{ "JIT COLD SPLIT",  &g_jit_cold_split_preset, OPT_CHOICE, k_coldsplit, 0, 0,0,0, NULL,
@@ -686,6 +688,12 @@ static Option s_jit[] = {
 	  "FORMS: RAM check and address side by side. + LIST: block ops reordered for the PPE (P100). Set before boot." },
 	{ "JIT TIMER SKIP",  &g_jit_timer_skip_preset, OPT_CHOICE, k_onoff,    0, 0,0,0, NULL,
 	  "A loop that only waits for the SH4 timer ends the timeslice. Set before boot." },
+	{ "JIT WAIT RULE",   &g_jit_wait_rule_preset, OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
+	  "A loop that only waits for memory skips to the next event. Needs JIT SYS GATE. Set before boot." },
+	{ "JIT CRI IDLE",    &g_jit_cri_idle_preset,  OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
+	  "The idle thread of the CRI sound and video library skips its empty turns (Napple Tale). Set before boot." },
+	{ "JIT LOAD CLEAR",  &g_jit_load_clear_preset, OPT_CHOICE, k_onoff,    0, 0,0,0, NULL,
+	  "A JIT cache over half full is cleared in a loading screen, not in play (Looney Tunes). Live." },
 	{ "JIT NL LOOP",     &g_jit_nl_loop_preset,   OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
 	  "Sega's NAOMI library vertex loop runs as native code (Dead or Alive 2). Set before boot." },
 	{ "JIT PAIR CALLS",  &g_jit_pair_calls_preset, OPT_CHOICE, k_div32,    0, 0,0,0, NULL,
@@ -1658,6 +1666,7 @@ static int* const k_live_opts[] = {
 	&g_tr_first_pass_preset,
 	&g_tex_pool_preset,
 	&g_tex_recycle_preset,
+	&g_jit_load_clear_preset,
 	&g_exit_save_preset,
 	&g_maple_delay_preset, &g_maple_speed_preset, &g_maple_cmds_preset, &g_maple_ddt_preset, &g_maple_guard_preset,
 	&g_maple_frame_preset, &g_vmu_screen_preset,
@@ -1679,7 +1688,7 @@ static int* const k_live_opts[] = {
 	&g_fb_reads_preset, &g_keep_frame_preset,
 };
 
-#define MAX_INGAME_OPTS 256
+#define MAX_INGAME_OPTS 288
 static int s_run_val[MAX_INGAME_OPTS];    // the running emulator's values while the menu is open
 static int s_boot_val[MAX_INGAME_OPTS];   // boot-only options as saved for the next boot
 static bool s_boot_val_set;

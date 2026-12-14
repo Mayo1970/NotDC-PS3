@@ -43,6 +43,7 @@
 #include "ps3/ps3_jit_mmu.h"
 #include "ps3/ps3_jit_pair.h"
 #include "ps3/ps3_idle_auto.h"
+#include "dc/pvr/pvr_vram.h"
 #include "dc/sh4/sys_gate.h"
 #include "dc/sh4/sh4_fullmmu.h"
 #include "dc/sh4/sh4_mmu_jit.h"
@@ -362,6 +363,14 @@ extern "C" int get_jit_nl_loop_preset();
 extern "C" bool nl_loop_match(u32 pc);
 extern "C" u32 nl_loop_call(u32 cycles, u32 pc);
 extern "C" void nl_loop_dump(double seconds);
+// Rows JIT WAIT RULE and JIT CRI IDLE (ps3_idlewait.cpp).
+extern "C" int get_jit_wait_rule_preset();
+extern "C" int get_jit_cri_idle_preset();
+extern "C" int get_jit_load_clear_preset();
+extern "C" int wait_rule_poll();
+extern "C" s32 cri_idle_turn(s32 cycles);
+extern "C" void cri_idle_interrupt();
+extern "C" void idle_wait_dump(double seconds);
 
 // JIT T COPY (plan 5.26). jcond sites compiled since boot, for the [tcopy] line: T already in djump, moved from
 // rarg0 (T FORWARD), loaded from sr_T, and loaded although a writer was armed (its store was not inline).
@@ -714,6 +723,13 @@ void ngen_Begin(DecodedBlock* block,bool force_checks)
 		if (debt<-32768)
 			debt=-(32768/slice)*slice;	// TASK IDLE LONG above SH4 Clock 200: a sign-extended li holds 16 bits
 		ppc_li(ppc_cycles,debt);
+	}
+	// JIT CRI IDLE: an idle turn of the thread gets the same debt, a turn that worked keeps its cycles.
+	if (block->cri_idle)
+	{
+		ppc_ori(ppc_rarg0,ppc_cycles,0);
+		ppc_call_c(&cri_idle_turn);
+		ppc_ori(ppc_cycles,ppc_rrv0,0);
 	}
 
 	// No GPR reload: pinned r14..r28 hold the SH4 GPRs across blocks, loaded once in the mainloop prologue and
@@ -2352,14 +2368,46 @@ static void idle_bills_patch(int rule,bool plain)
 }
 
 extern "C" int get_mmu_idle_x30_preset();	// P107 row MMU Idle X30
+extern "C" int get_jit_fmv_x30_preset();
+
+static IdleAuto s_ia;
+static FwdAuto s_fa;
+static bool s_ia_ready;
+static FmvHold s_fmv;
+
+// Row JIT FMV X30: each vblank (SPG.cpp). A video is YUV data at vblank after vblank (ps3_idle_auto.h).
+extern "C" void jit_fmv_vblank()
+{
+	static u32 s_yuv;
+	const u32 yuv=g_vram_split.dma_yuv+g_vram_split.sq_yuv;
+	const bool data=yuv!=s_yuv && yuv!=0;	// the stats window clears the count
+	s_yuv=yuv;
+	if (!get_jit_fmv_x30_preset() || !s_ia_ready || !s_jit_in_loop)
+		return;
+	// AUTO's bills only: at a fixed JIT IDLE RULE, X30 FORWARD AUTO acts at the X30 level alone. P107 holds X30 itself.
+	const bool rule_auto=get_jit_idle_rule_preset()>=4;
+	if (!rule_auto && (get_jit_x30_fwd_preset()<2 || get_jit_idle_rule()!=IA_X30))
+		return;
+	if (g_jit_mmu && get_mmu_idle_x30_preset())
+		return;
+	const int step=fmv_step(s_fmv,data);
+	if (step==FMV_NONE)
+		return;
+	if (step==FMV_START)
+		fmv_hold(s_fmv,s_ia,s_fa);
+	else
+		fmv_release(s_fmv,s_ia,s_fa);
+	g_jit_idle_rule_now=s_ia.rule;
+	g_jit_x30_fwd_now=s_fa.plain;
+	printf("[idle-auto] FMV %s: idle rule %d, X30 FORWARD %d\n",step==FMV_START ? "on" : "off",get_jit_idle_rule(),
+	       get_jit_x30_fwd());
+	idle_bills_patch(get_jit_idle_rule(),get_jit_x30_fwd()!=0);
+}
 
 // JIT IDLE RULE AUTO and X30 FORWARD AUTO: one step a stats window (SPG.cpp). A switch patches the bill of every
 // compiled block, so the new level reaches all code without a recompile. fps, vbs: frames and vblanks a second.
 extern "C" void jit_idle_auto(double seconds,double speed,double sleep_s,double fps,double vt_k,double vbs)
 {
-	static IdleAuto s_ia;
-	static FwdAuto s_fa;
-	static bool s_ia_ready;
 	static u32 s_ia_switches;
 	const bool rule_auto=get_jit_idle_rule_preset()>=4, fwd_auto=get_jit_x30_fwd_preset()>=2;
 	if ((!rule_auto && !fwd_auto) || !s_jit_in_loop)
@@ -2398,6 +2446,8 @@ extern "C" void jit_idle_auto(double seconds,double speed,double sleep_s,double 
 		printf("[idle-auto] JIT AUTO CHECKS %s\n",s_fa.frames>=2 ? "+ X3 TRY" : s_fa.frames ? "FRAMES" : "OLD");
 		s_frames_logged=s_fa.frames;
 	}
+	if (s_fmv.on)	// JIT FMV X30 holds both rows
+		return;
 	const double fpv=vbs>0.0 ? fps/vbs : 0.0;
 	const u32 fwd=(fwd_auto && s_fa.trying ? IA_FWD_TRY : 0)|(get_jit_x30_fwd()==0 ? IA_FWD_X30 : 0);
 	if (rule_auto && idle_auto_step(s_ia,seconds,speed,sleep_s,vt_k,fpv,fps,fwd))
@@ -2510,7 +2560,10 @@ extern "C" void hotblocks_dump(double seconds,double vt_k)
 	}
 
 	if (seconds>0.0)
+	{
 		nl_loop_dump(seconds);
+		idle_wait_dump(seconds);
+	}
 
 	// P99, P100: blocks compiled since boot with the rows' work; cycles: the scheduler's estimate before and after.
 	static u32 jo_last;
@@ -5976,9 +6029,10 @@ static void ps3_jit_dump_toggles()
 	       get_jit_idle_rule_preset(), get_jit_pr_moves_preset(), get_jit_rm_any_preset(), get_jit_idle_hash_preset(),
 	       get_jit_sq_copy_preset(), get_jit_x30_fwd_preset(), get_jit_task_idle_preset(), get_jit_auto_checks_preset(),
 	       get_jit_ta_slot_preset());
-	printf("[jitcfg] coldsplit=%d shortforms=%d schedule=%d paircalls=%d sbp=%d timerskip=%d nlloop=%d\n", get_jit_cold_split_preset(),
+	printf("[jitcfg] coldsplit=%d shortforms=%d schedule=%d paircalls=%d sbp=%d timerskip=%d nlloop=%d fmvx30=%d waitrule=%d criidle=%d loadclear=%d\n", get_jit_cold_split_preset(),
 	       get_jit_short_forms_preset(), get_jit_schedule_preset(), get_jit_pair_calls_preset(), get_jit_sbp_preset(),
-	       get_jit_timer_skip_preset(), get_jit_nl_loop_preset());
+	       get_jit_timer_skip_preset(), get_jit_nl_loop_preset(), get_jit_fmv_x30_preset(),
+	       get_jit_wait_rule_preset(), get_jit_cri_idle_preset(), get_jit_load_clear_preset());
 }
 
 // Plan 5.40 probe, once at boot: what FPSCR.NI does on this PPE to a denormal result and operand, and what each
@@ -6225,6 +6279,16 @@ void ngen_mainloop()
 				ppc_call_c(UpdateSystem_gate);
 			else
 				ppc_call_c(UpdateSystem_no_event);
+			// JIT WAIT RULE: without an interrupt, a loop that only waits skips ahead. It changes no GPR.
+			if (s_sys_gate && get_jit_wait_rule_preset())
+			{
+				ppc_cmpi(ppc_cr0,ppc_rrv0,0,0);
+				ppc_label* intr=ppc_CreateLabel();
+				ppc_bcx(BO_FALSE,BI_CR0_EQ,0,0,0);
+				reg_flush_all();
+				ppc_call_c(&wait_rule_poll);
+				intr->MarkLabel();
+			}
 			ppc_cmpi(ppc_cr0,ppc_rrv0,0,0);			// rv == 0 ?
 			ppc_label* no_intr=ppc_CreateLabel();
 			ppc_bcx(BO_TRUE,BI_CR0_EQ,0,0,0);		// beq no_intr (skip handler)
@@ -6242,6 +6306,16 @@ void ngen_mainloop()
 					ppc_cmpi(ppc_cr0,ppc_r3,0,0);
 					exit_lbl=ppc_CreateLabel();
 					ppc_bcx(BO_TRUE,BI_CR0_EQ,0,0,0);	// beq exit
+				}
+				if (get_jit_cri_idle_preset())
+				{
+					// JIT CRI IDLE: the same drop of the debt as below, at any JIT TASK IDLE level.
+					ppc_call_c(&cri_idle_interrupt);
+					ppc_cmpi(ppc_cr0,ppc_cycles,0,0);
+					ppc_label* paid=ppc_CreateLabel();
+					ppc_bcx(BO_FALSE,BI_CR0_LT,0,0,0);
+					ppc_li(ppc_cycles,0);
+					paid->MarkLabel();
 				}
 				reg_reload_all();
 				if (get_jit_task_idle_preset()>=2)

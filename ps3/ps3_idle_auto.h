@@ -297,3 +297,56 @@ static inline int fwd_auto_step(FwdAuto& f, double secs, double speed, double sl
 	f.trying = 1;
 	return FA_TRY;
 }
+
+// Row JIT FMV X30: a video feeds the PVR's YUV converter. While it plays, the AUTO rows stay at X30 and FORWARD X30
+// and try nothing; then they go on from their levels before it. Without it a video starts with 3 to 6 slow seconds.
+#define FMV_ON_N     3      // vblanks with YUV data that start a video: one still picture is no video
+#define FMV_OFF_N    60     // vblanks in a row without YUV data that end it, or forget a still picture
+
+enum { FMV_NONE, FMV_START, FMV_END };
+
+struct FmvHold
+{
+	int on;
+	u32 n, quiet;          // the vblanks with data so far, and those without since the last one
+	int rule, plain;       // the levels before the video
+};
+
+// One vblank; data: the YUV converter got some since the last one.
+static inline int fmv_step(FmvHold& h, bool data)
+{
+	if (data)
+	{
+		h.quiet = 0;
+		if (h.on || ++h.n < FMV_ON_N)
+			return FMV_NONE;
+		h.on = 1;
+		return FMV_START;
+	}
+	if ((!h.on && !h.n) || ++h.quiet < FMV_OFF_N)
+		return FMV_NONE;
+	h.quiet = h.n = 0;
+	if (!h.on)
+		return FMV_NONE;
+	h.on = 0;
+	return FMV_END;
+}
+
+// FMV_START: a try ends at the level before it, then both rows go to X30.
+static inline void fmv_hold(FmvHold& h, IdleAuto& a, FwdAuto& f)
+{
+	fwd_auto_cancel(f);
+	h.rule = a.rule;
+	h.plain = f.plain;
+	a.slow = a.spare = a.try_n = 0;
+	a.rule = IA_X30;
+	f.plain = 0;
+}
+
+// FMV_END: the levels before the video; their runs start again.
+static inline void fmv_release(const FmvHold& h, IdleAuto& a, FwdAuto& f)
+{
+	a.slow = a.spare = a.try_n = 0;
+	a.rule = h.rule;
+	f.plain = h.plain;
+}

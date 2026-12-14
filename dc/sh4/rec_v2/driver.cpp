@@ -21,6 +21,8 @@
 #include "../tmu.h"
 
 #include "dc/mem/sh4_mem.h"
+#include "dc/mem/sb.h"
+#include "dc/pvr/pvr_vram.h"
 #include "dc/pvr/pvr_if.h"
 #include "dc/aica/aica_if.h"
 #include "dc/gdrom/gdrom_if.h"
@@ -58,6 +60,7 @@ extern "C" int get_jit_sbp_preset();
 // code cache it describes is thrown away. No-op unless the preset is on.
 extern "C" void hotblocks_reset();
 extern "C" void fb_reset();
+extern "C" void idle_wait_reset();	// ps3_idlewait.cpp
 extern u32 spg_VblankCountTotal;	// plugs/drkPvr/SPG.cpp
 #if HOST_OS == OS_PS3
 extern "C" int get_jit_code_cache_preset();	// ps3_presets.cpp: 0 = 6 MB, 1 = 12 MB, 2 = CODE_SIZE (plan 5.28)
@@ -357,6 +360,7 @@ void recSh4_ClearCache()
 	hotblocks_reset();
 	fb_reset();   // P101: the miss counters described the dropped blocks
 	jdma_cleared();
+	idle_wait_reset();
 
 #if JIT_MANAGED_CACHE
 	// Blocks and patches are synced when written. This second pass covers what was written since the last
@@ -366,6 +370,39 @@ void recSh4_ClearCache()
 	cache_high_water_mark = LastAddr;
 #endif
 }
+
+// load_check: begin
+
+// Row JIT LOAD CLEAR: a cache over half full is cleared in a loading screen, so the full clear (~1 s) does not come in play.
+extern "C" int get_jit_load_clear_preset();
+extern u32 FrameCount;	// frames since the last stats line
+#define LOAD_DISC 30	// vblanks: disc data came this short ago
+#define LOAD_DRAW 10	// no new frame for this long; a slow game draws each 2-4
+#define LOAD_YUV  60	// no video data for this long
+static struct { u32 ard, frames, yuv, disc_at, draw_at, yuv_at; } s_load;
+
+// Each vblank (SPG.cpp). The stats line clears two of the counts, so 0 is no news.
+void rdv_LoadVblank()
+{
+	const u32 now = spg_VblankCountTotal, yuv = g_vram_split.dma_yuv + g_vram_split.sq_yuv;
+	if (SB_GDSTARD != s_load.ard)
+		s_load.disc_at = now;
+	if (FrameCount != s_load.frames && FrameCount)
+		s_load.draw_at = now;
+	if (yuv != s_load.yuv && yuv)
+		s_load.yuv_at = now;
+	s_load.ard = SB_GDSTARD;
+	s_load.frames = FrameCount;
+	s_load.yuv = yuv;
+}
+
+static bool load_clear_due()
+{
+	const u32 now = spg_VblankCountTotal;
+	return cache_used() >= s_code_size / 2 && get_jit_load_clear_preset() && now - s_load.disc_at <= LOAD_DISC &&
+	       now - s_load.draw_at >= LOAD_DRAW && now - s_load.yuv_at >= LOAD_YUV;
+}
+// load_check: end
 
 void AnalyseBlock(DecodedBlock* blk);
 
@@ -454,6 +491,11 @@ DynarecCodeEntry* rdv_CompileBlock(u32 bpc)
 		printf("recSh4: cache above flush threshold (%u%%), clearing\n",
 		       (cache_used() * 100u) / s_code_size);
 		s_clears_full++;
+		recSh4_ClearCache();
+	}
+	else if (load_clear_due())
+	{
+		printf("[jcache] loading screen: early clear at %u of %u KB\n", cache_used() / 1024, s_code_size / 1024);
 		recSh4_ClearCache();
 	}
 #else
