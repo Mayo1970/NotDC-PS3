@@ -48,11 +48,11 @@ struct NlState
 	u32* ul;
 };
 
-static inline u64 nl_hash(u32 pc, u16 (*rd)(u32))
+static inline u64 nl_hash(u32 pc, u16 (*rd)(u32), u32 back = NL_BACK, u32 len = NL_LEN)
 {
 	u64 h = 0xCBF29CE484222325ull;
-	for (u32 i = 0; i < NL_LEN; i += 2)
-		h = (h ^ rd(pc - NL_BACK + i)) * 0x100000001B3ull;
+	for (u32 i = 0; i < len; i += 2)
+		h = (h ^ rd(pc - back + i)) * 0x100000001B3ull;
 	return h;
 }
 

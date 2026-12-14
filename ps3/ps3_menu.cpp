@@ -696,6 +696,8 @@ static Option s_jit[] = {
 	  "A JIT cache over half full is cleared in a loading screen, not in play (Looney Tunes). Live." },
 	{ "JIT NL LOOP",     &g_jit_nl_loop_preset,   OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
 	  "Sega's NAOMI library vertex loop runs as native code (Dead or Alive 2). Set before boot." },
+	{ "JIT NL LOOP 0.8", &g_jit_nl_loop08_preset, OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
+	  "The same loop of the library's version 0.8 runs as native code (Virtua Fighter 3tb). Set before boot." },
 	{ "JIT PAIR CALLS",  &g_jit_pair_calls_preset, OPT_CHOICE, k_div32,    0, 0,0,0, NULL,
 	  "FIXED: 64-bit fmov to and from device memory (palette, sound RAM) keeps its data (P105). Set before boot." },
 	{ "JIT SMC Guard",   &g_jit_smc_preset,       OPT_CHOICE, k_smcguard,  0, 0,0,0, NULL,

@@ -358,9 +358,10 @@ static u32 s_idle_n;
 extern "C" int get_jit_timer_skip_preset();
 static struct { TpState st; u32 reads, skips, pauses; void* stub; } s_tp __attribute__((aligned(128)));
 
-// Row JIT NL LOOP (ps3_nlloop.cpp): the native call at the head of the NAOMI library's specular loop.
+// Rows JIT NL LOOP, JIT NL LOOP 0.8 (ps3_nlloop.cpp): the native call at the head of the NAOMI library's specular loop.
 extern "C" int get_jit_nl_loop_preset();
-extern "C" bool nl_loop_match(u32 pc);
+extern "C" int get_jit_nl_loop08_preset();
+extern "C" u32 nl_loop_match(u32 pc);
 extern "C" u32 nl_loop_call(u32 cycles, u32 pc);
 extern "C" void nl_loop_dump(double seconds);
 // Rows JIT WAIT RULE and JIT CRI IDLE (ps3_idlewait.cpp).
@@ -3750,9 +3751,9 @@ static void emit_cycle_exit(const DecodedBlock* block,DynarecCodeEntry* rv)
 		ppc_jump(loop_do_update_write);
 }
 
-// Row JIT NL LOOP, before the block bills its cycles: the native loop takes the strips as far as it can. When nothing
-// ran, or cycles are left at the loop head, the block's own code follows.
-static void emit_nl_loop(const DecodedBlock* block,DynarecCodeEntry* rv)
+// Rows JIT NL LOOP, before the block bills its cycles: the native loop takes the strips as far as it can. When nothing
+// ran, or cycles are left at the loop head, the block's own code follows. done: the loop's rts, from the head.
+static void emit_nl_loop(const DecodedBlock* block,DynarecCodeEntry* rv,u32 done)
 {
 	emit_prof(block->start);
 	reg_flush_all();
@@ -3771,7 +3772,7 @@ static void emit_nl_loop(const DecodedBlock* block,DynarecCodeEntry* rv)
 	ppc_cmpi(ppc_cr0,ppc_rarg0,NL_RTS,0);
 	ppc_label* head=ppc_CreateLabel();
 	ppc_bcx(BO_FALSE,BI_CR0_EQ,0,0,0);
-	exit_static(block,block->start+NL_DONE);
+	exit_static(block,block->start+done);
 	head->MarkLabel();
 	ppc_cmpi(ppc_cr0,ppc_cycles,0,0);
 	ppc_label* left=ppc_CreateLabel();
@@ -4033,8 +4034,8 @@ DynarecCodeEntry* ngen_Compile(DecodedBlock* block,bool force_checks)
 	ColdReset();          // mem-op cold (slow) fragments deferred to block end
 	s_r11.hi=0;           // P102: no C call of this block sets r11 until the block's bias is known
 	s_r11.set=false;
-	if (get_jit_nl_loop_preset() && !s_jm && nl_loop_match(block->start))
-		emit_nl_loop(block,rv);
+	if (const u32 done=s_jm ? 0 : nl_loop_match(block->start))
+		emit_nl_loop(block,rv,done);
 	ngen_Begin(block,force_checks);
 	// MMU JIT (P38): SR.FD set, with an FPU op in the block: the FPU-disabled exception at its start (Flycast). The
 	// decoder compiles no such block with FD set; this one ran before with FD clear.
@@ -6029,10 +6030,10 @@ static void ps3_jit_dump_toggles()
 	       get_jit_idle_rule_preset(), get_jit_pr_moves_preset(), get_jit_rm_any_preset(), get_jit_idle_hash_preset(),
 	       get_jit_sq_copy_preset(), get_jit_x30_fwd_preset(), get_jit_task_idle_preset(), get_jit_auto_checks_preset(),
 	       get_jit_ta_slot_preset());
-	printf("[jitcfg] coldsplit=%d shortforms=%d schedule=%d paircalls=%d sbp=%d timerskip=%d nlloop=%d fmvx30=%d waitrule=%d criidle=%d loadclear=%d\n", get_jit_cold_split_preset(),
+	printf("[jitcfg] coldsplit=%d shortforms=%d schedule=%d paircalls=%d sbp=%d timerskip=%d nlloop=%d fmvx30=%d waitrule=%d criidle=%d loadclear=%d nlloop08=%d\n", get_jit_cold_split_preset(),
 	       get_jit_short_forms_preset(), get_jit_schedule_preset(), get_jit_pair_calls_preset(), get_jit_sbp_preset(),
 	       get_jit_timer_skip_preset(), get_jit_nl_loop_preset(), get_jit_fmv_x30_preset(),
-	       get_jit_wait_rule_preset(), get_jit_cri_idle_preset(), get_jit_load_clear_preset());
+	       get_jit_wait_rule_preset(), get_jit_cri_idle_preset(), get_jit_load_clear_preset(), get_jit_nl_loop08_preset());
 }
 
 // Plan 5.40 probe, once at boot: what FPSCR.NI does on this PPE to a denormal result and operand, and what each
