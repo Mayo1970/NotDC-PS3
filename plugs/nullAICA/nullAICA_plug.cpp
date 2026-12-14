@@ -79,8 +79,8 @@ void libAICA_WriteMem_aica_ram(u32 addr, u32 data, u32 size)
     if (g_arm_spe)
     {
         arm_spe_aram_written(addr);
-        // bundle 21, SPE AICA Defer: held for a HOLD SYNC, or after a held store to the same bytes
-        if (held || arm_spe_defer_covers(addr, size))
+        // bundle 21, SPE AICA Defer: held for a HOLD SYNC, or behind a held store
+        if (held || arm_spe_defer_after(addr, size))
         {
             arm_spe_defer(addr, data, size, !held);
             return;

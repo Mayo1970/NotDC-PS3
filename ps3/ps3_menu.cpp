@@ -345,6 +345,7 @@ static const char* k_corner[]    = { "OLD", "PLANE", NULL };
 static const char* k_nearcap[]   = { "OLD", "WIDE", NULL };
 static const char* k_sysgate[]   = { "OFF", "GATE", "+ RESUME", NULL };
 static const char* k_aicasync[]  = { "OFF", "ON", "+ BLOCK SYNC", "+ SAMPLE SYNC", NULL };
+static const char* k_aicadefer[] = { "OFF", "ON", "ORDER", NULL };
 static const char* k_tmuclock[]  = { "SH4", "EFF", NULL };
 static const char* k_fieldbit[]  = { "LINE", "FRAME", NULL };
 static const char* k_hblank[]    = { "VBLANK", "MODES", NULL };
@@ -518,8 +519,8 @@ static Option s_audio[] = {
 	  "Channel position reads stop at LEA-3 with SPE AICA too. Set before boot." },
 	{ "SPE AICA Sync",   &g_spe_aica_sync_preset, OPT_CHOICE, k_aicasync,  0, 0,0,0, NULL,
 	  "A wave RAM write waits for the sound SPE (6.6). + levels sync with no test. Live." },
-	{ "SPE AICA Defer",  &g_spe_aica_defer_preset, OPT_CHOICE, k_onoff,    0, 0,0,0, NULL,
-	  "ON: that write waits on the ARM7 SPE, not the SH4 (with SPE ARM7; bundle 21). Live." },
+	{ "SPE AICA Defer",  &g_spe_aica_defer_preset, OPT_CHOICE, k_aicadefer, 0, 0,0,0, NULL,
+	  "ON: that write waits on the ARM7 SPE, not the SH4. ORDER: later writes wait too. Live." },
 	{ "DSP Ring RAM",    &g_dsp_ring_ram_preset,  OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
 	  "The SPE's DSP delay ring is shared with wave RAM, both ways (P20). Set before boot." },
 	{ "DSP Ring 64K",    &g_dsp_ring_64k_preset,  OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
@@ -683,6 +684,8 @@ static Option s_jit[] = {
 	  "ON: 2-op check. 8C PREFIX: block prefix, 5 ops (P101). 8C BASE REG: 4 ops via r11 (P102). Set before boot." },
 	{ "JIT SCHEDULE",    &g_jit_schedule_preset,  OPT_CHOICE, k_jitsched,  0, 0,0,0, NULL,
 	  "FORMS: RAM check and address side by side. + LIST: block ops reordered for the PPE (P100). Set before boot." },
+	{ "JIT TIMER SKIP",  &g_jit_timer_skip_preset, OPT_CHOICE, k_onoff,    0, 0,0,0, NULL,
+	  "A loop that only waits for the SH4 timer ends the timeslice. Set before boot." },
 	{ "JIT PAIR CALLS",  &g_jit_pair_calls_preset, OPT_CHOICE, k_div32,    0, 0,0,0, NULL,
 	  "FIXED: 64-bit fmov to and from device memory (palette, sound RAM) keeps its data (P105). Set before boot." },
 	{ "JIT SMC Guard",   &g_jit_smc_preset,       OPT_CHOICE, k_smcguard,  0, 0,0,0, NULL,

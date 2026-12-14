@@ -184,6 +184,7 @@ void ppc_jump(void* code)
 	ppc_bx(code,0);
 }
 template<typename T> void ppc_jump(T* dst) { return ppc_jump((void*)dst); }
+#include "ps3/ps3_jit_tpoll.h"   // needs the two above
 
 void ppc_call_and_jump(void* code)
 {
@@ -350,6 +351,10 @@ static IdleEnt s_idle_last[IDLE_MAX];	// counters at the last [idle] line
 struct IdleMeta { u32 pc, loop_lo, loop_hi; bool dumped; };
 static IdleMeta s_idle_meta[IDLE_MAX];
 static u32 s_idle_n;
+
+// Row JIT TIMER SKIP, latched when the main loop is emitted: 32-bit reads that reach C go through this stub.
+extern "C" int get_jit_timer_skip_preset();
+static struct { TpState st; u32 reads, skips, pauses; void* stub; } s_tp __attribute__((aligned(128)));
 
 // JIT T COPY (plan 5.26). jcond sites compiled since boot, for the [tcopy] line: T already in djump, moved from
 // rarg0 (T FORWARD), loaded from sr_T, and loaded although a writer was armed (its store was not inline).
@@ -2485,6 +2490,18 @@ extern "C" void hotblocks_dump(double seconds,double vt_k)
 	if (get_jit_idle_skip_preset() && seconds>0.0)
 		idle_dump(seconds);
 
+	if (s_tp.stub && seconds>0.0)
+	{
+		const u32 reads=s_tp.st.reads-s_tp.reads, skips=s_tp.st.skips-s_tp.skips;
+		const u32 pauses=s_tp.st.pauses-s_tp.pauses;
+		s_tp.reads=s_tp.st.reads;
+		s_tp.skips=s_tp.st.skips;
+		s_tp.pauses=s_tp.st.pauses;
+		if (reads)
+			printf("[tpoll] reads/s %.0f skips/s %.0f unchecked/s %.0f | last site %08X\n",reads/seconds,skips/seconds,
+			       (double)pauses*TP_PAUSE/seconds,s_tp.st.site);
+	}
+
 	// P99, P100: blocks compiled since boot with the rows' work; cycles: the scheduler's estimate before and after.
 	static u32 jo_last;
 	if ((s_jo.split || s_jo.shortf || s_jo.sched) && s_jo.blocks!=jo_last)
@@ -2713,6 +2730,7 @@ struct ColdFrag
 	u8         fdreg;   // pinned FPR for the float bounce, or 0xFF = int path
 	u16        fofs;    // context byte offset of the FR's memory slot
 	void*      fuct;    // slow C function (ReadMem*/WriteMem*); 0 -> default by sz
+	u32        imm;     // the constant address that gave fuct
 	// FASTMEM: the inline path covers main RAM only, so the fragment runs the generic _vmem table tier (1)
 	// before the C call; 2 (plan 5.27) tests for the store queue first.
 	u8         vmem_tier;
@@ -3031,7 +3049,15 @@ static u32 FlushCold(u32* cold_ctr,u32* island=0)
 			ppc_clrldi32(ppc_rarg0,ppc_rarg0);                    // ELFv1: caller extends u32
 			void* f=c.fuct;
 			if (!f) f=(c.sz==1)?(void*)ReadMem8:(c.sz==2)?(void*)ReadMem16:(void*)ReadMem32;
-			ppc_call_c(f);
+			// A constant address (fuct) outside the TMU page keeps its direct call.
+			if (s_tp.stub && c.sz==4 && (!c.fuct || ((c.imm>>16)&0x1FFF)==TP_PAGE))
+			{
+				ppc_call(s_tp.stub);
+				if (s_r11.hi && s_r11.set)
+					ppc_addis(ppc_r11,0,s_r11.hi);
+			}
+			else
+				ppc_call_c(f);
 			if (c.fdreg!=0xFF)
 			{
 				// FPU_PIN: float dest (sz==4). Bounce rrv0 -> pinned FPR via its
@@ -4348,6 +4374,7 @@ DynarecCodeEntry* ngen_Compile(DecodedBlock* block,bool force_checks)
 						c.beq=cold; c.done=emit_GetCCPtr();
 						c.kind=0; c.sz=(u8)sz; c.rdreg=(u8)rdreg;
 						c.areg=(u8)areg; c.fuct=fuct; c.vmem_tier=0;
+						c.imm=fuct ? op->rs1._imm : 0;
 						c.fdreg=fdirect?(u8)fd0:0xFF; c.fofs=(u16)fofs;
 					}
 				}
@@ -5906,8 +5933,9 @@ static void ps3_jit_dump_toggles()
 	       get_jit_idle_rule_preset(), get_jit_pr_moves_preset(), get_jit_rm_any_preset(), get_jit_idle_hash_preset(),
 	       get_jit_sq_copy_preset(), get_jit_x30_fwd_preset(), get_jit_task_idle_preset(), get_jit_auto_checks_preset(),
 	       get_jit_ta_slot_preset());
-	printf("[jitcfg] coldsplit=%d shortforms=%d schedule=%d paircalls=%d sbp=%d\n", get_jit_cold_split_preset(),
-	       get_jit_short_forms_preset(), get_jit_schedule_preset(), get_jit_pair_calls_preset(), get_jit_sbp_preset());
+	printf("[jitcfg] coldsplit=%d shortforms=%d schedule=%d paircalls=%d sbp=%d timerskip=%d\n", get_jit_cold_split_preset(),
+	       get_jit_short_forms_preset(), get_jit_schedule_preset(), get_jit_pair_calls_preset(), get_jit_sbp_preset(),
+	       get_jit_timer_skip_preset());
 }
 
 // Plan 5.40 probe, once at boot: what FPSCR.NI does on this PPE to a denormal result and operand, and what each
@@ -6216,6 +6244,15 @@ void ngen_mainloop()
 		// P101 fallback's miss counter, called by the cold paths of 8C PREFIX accesses.
 		s_fb.stub=emit_GetCCPtr();
 		fm_emit_fb_stub((u32)(uintptr_t)&s_fb.req,FB_LIMIT);
+		if (get_jit_timer_skip_preset())
+		{
+			verify(GetIntReg(reg_r0)==ppc_r14 && GetIntReg(reg_r15)==ppc_r28 && GetIntReg(reg_r11)==ppc_rinvalid);
+			verify((uintptr_t)&s_tp < 0x7FFF0000u);
+			const TpRegs g={ (u32)ppc_contex, (u32)ppc_cycles, ppc_r14, 15, Sh4cntx.offset(reg_r11), Sh4cntx.offset(reg_pr) };
+			void* const stub=emit_GetCCPtr();
+			emit_tpoll_stub(g,&s_tp.st,c_entry((void*)ReadMem32));
+			s_tp.stub=stub;
+		}
 		// A fallen-back block's stub comes here (r3 = its pc, r4 = its old entry).
 		s_fb.re_stub=emit_GetCCPtr();
 		ppc_call_and_jump_c(&fb_recompile);

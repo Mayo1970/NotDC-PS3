@@ -357,6 +357,11 @@ bool arm_spe_defer_covers(u32 addr, u32 size)
 	return defer_covers(s_dq, addr, size);
 }
 
+bool arm_spe_defer_after(u32 addr, u32 size)
+{
+	return defer_after(s_dq, addr, size, get_spe_aica_defer_preset() == 2);
+}
+
 // Waits until every store in flight is out; the SPU must reach each HOLD SYNC (100 ms without one: the SPU is gone).
 void arm_spe_defer_flush()
 {

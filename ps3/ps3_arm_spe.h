@@ -33,4 +33,5 @@ bool arm_spe_hz_hit(u32 addr, u32 src);
 // one in flight); covers: a store or read that overlaps one in flight; flush: every store in flight goes out.
 void arm_spe_defer(u32 addr, u32 val, u32 size, bool after);
 bool arm_spe_defer_covers(u32 addr, u32 size);
+bool arm_spe_defer_after(u32 addr, u32 size);   // a store with no hazard waits behind the ones in flight
 void arm_spe_defer_flush();

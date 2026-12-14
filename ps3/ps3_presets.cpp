@@ -166,7 +166,7 @@ int g_spe_arm7_preset      = 1;   // 1 = ARM7 and nullAICA's registers on an SPU
 // OPTIMIZATION_PLAN section 7, bundle 5: a row is off until it is cleared on hardware. SPE AICA Sync (6.6): 1 = a
 // wave RAM write waits for the SPU if a slot has yet to play that byte; 2, 3 = no test, per block or per sample (3: HW)
 int g_spe_aica_sync_preset = 3;
-int g_spe_aica_defer_preset = 1;   // 1 = a held wave RAM store waits on the ARM7 SPU, not the SH4 thread (bundle 21, HW)
+int g_spe_aica_defer_preset = 2;   // a held wave RAM store waits on the ARM7 SPU, not the SH4 thread (bundle 21); 2 = in store order (HW)
 int g_dsp_ring_ram_preset  = 1;   // 1 = the SPU's DSP ring mirrors wave RAM, both ways (P20 G2, HW)
 int g_dsp_ring_64k_preset  = 0;   // 1 = DSP writes of a 64K-word ring and TABLE writes reach wave RAM (P20 G3)
 int g_dsp_reg_read_preset  = 0;   // 1 = a read of TEMP, MEMS, MIXS or EFREG returns the DSP's value (P20 G4)
@@ -210,6 +210,7 @@ int g_ta_line_zero_preset  = 0;   // 1 = the TA buffer's next 128-byte line is z
 int g_jit_cold_split_preset = 2;  // 1 = cold paths to the code cache's top, a `b` slot each; 2 = + exits' lookups (Matt: ON)
 int g_jit_short_forms_preset = 3; // 1 = 2-op RAM check, 2 = 8C PREFIX (P101), 3 = 8C BASE REG (P102, Matt: ON); fold disp
 int g_jit_schedule_preset  = 2;   // 1 = FORMS: RAM check and address side by side; 2 = + LIST: blocks reordered (Matt: ON)
+int g_jit_timer_skip_preset = 0;  // 1 = timer reads that find the SH4 in the same state end the timeslice
 int g_jit_pair_calls_preset = 1;  // 1 = a 64-bit access to device memory passes its u64 as ELFv1 wants; 0 writes 0 (P105, Matt: FIXED)
 // OPTIMIZATION_PLAN section 7, bundle 10 (Controllers): 0 is the old path; a row is off until it is cleared on hardware.
 int g_stick_deadzone_preset = 0;  // 1 = a radial stick dead zone of 10% with a rescale, magnitude capped at 128, as Flycast (P84)
@@ -546,6 +547,7 @@ static const CfgItem s_items[] = {
 	{ "JitColdSplit",  &g_jit_cold_split_preset },
 	{ "JitShortForms", &g_jit_short_forms_preset },
 	{ "JitSchedule",   &g_jit_schedule_preset },
+	{ "JitTimerSkip",  &g_jit_timer_skip_preset },
 	{ "JitPairCalls",  &g_jit_pair_calls_preset },
 	{ "JitSmcGuard",   &g_jit_smc_preset },
 	{ "JitSqCopy",     &g_jit_sq_copy_preset },
@@ -1284,6 +1286,7 @@ int get_sh4_profile_preset()   { return g_sh4_profile_preset; }
 int get_jit_cold_split_preset() { return g_jit_cold_split_preset; }
 int get_jit_short_forms_preset() { return g_jit_short_forms_preset; }
 int get_jit_schedule_preset()  { return g_jit_schedule_preset; }
+int get_jit_timer_skip_preset() { return g_jit_timer_skip_preset; }
 int get_jit_pair_calls_preset() { return g_jit_pair_calls_preset; }
 // OPTIMIZATION_PLAN section 7, bundle 15: read once at boot, by nullDC.cpp and by GetRTC_now().
 int get_flash_defaults_preset() { return g_flash_defaults_preset; }

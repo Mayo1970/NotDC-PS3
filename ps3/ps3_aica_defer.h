@@ -35,6 +35,13 @@ static inline bool defer_covers(const DeferQ& q, u32 addr, u32 size)
 	return q.head != q.tail && addr <= q.hi && addr + size - 1 >= q.lo;
 }
 
+// A store with no hazard of its own: 1 = it waits behind the ones in flight. order: every store does, so a queue's "go"
+// flag never reaches wave RAM before its held entries (Looney Tunes, AUDIO64); else only an overlap waits.
+static inline bool defer_after(const DeferQ& q, u32 addr, u32 size, bool order)
+{
+	return order ? defer_busy(q) : defer_covers(q, addr, size);
+}
+
 // The next HOLD SYNC; the stores added after it wait for it.
 static inline void defer_sync(DeferQ& q) { q.k_pushed++; }
 
