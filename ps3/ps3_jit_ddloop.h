@@ -17,6 +17,7 @@ enum { DD_BATCH = 8, DD_FIRST = 3 };
 struct DdMem
 {
 	const JtcEntry* jtc;
+	u32 mask;   // its entries - 1
 	bool (*fill)(u32 va);
 };
 // The last page a run read through DdMem.
@@ -30,7 +31,7 @@ static inline bool dd_page(const DdMem& m, DdPage& c, u32 va)
 	const u32 tag = va & ~0x3FFu;
 	if (c.tag == tag)
 		return true;
-	const JtcEntry& e = m.jtc[(va >> 10) & (JTC_N - 1)];
+	const JtcEntry& e = m.jtc[(va >> 10) & m.mask];
 	if (e.tag != tag && (!m.fill(va) || e.tag != tag))
 		return false;
 	c.tag = tag;

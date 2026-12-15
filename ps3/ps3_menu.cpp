@@ -391,7 +391,7 @@ static const char* k_fullmmu[]   = { "OFF", "AUTO", "ON", NULL };
 static const char* k_mmujit[]    = { "INTERP", "JIT", NULL };
 static const char* k_mmufast[]   = { "FULL", "FAST", NULL };
 static const char* k_sqstore[]   = { "C", "INLINE", NULL };
-static const char* k_mmupref[]   = { "IFB", "JIT", NULL };
+static const char* k_mmupref[]   = { "IFB", "JIT", "DIRECT", NULL };
 static const char* k_modem[]     = { "OFF", "DCNET", NULL };
 // GOALS.md G18-G22: the first value is the old path.
 static const char* k_swaprules[] = { "OLD", "KEEP STATE", "+ LID OPEN", NULL };
@@ -988,7 +988,7 @@ static Option s_sys[] = {
 	{ "MMU SQ Stores",   &g_mmu_sq_preset,        OPT_CHOICE, k_sqstore,   0, 0,0,0, NULL,
 	  "INLINE: an MMU JIT block writes the store queues itself, not through C. Set before boot." },
 	{ "MMU Pref",        &g_mmu_pref_preset,      OPT_CHOICE, k_mmupref,   0, 0,0,0, NULL,
-	  "JIT: an MMU block's pref goes to the store queue flush, not the MMU interpreter. Set before boot." },
+	  "JIT: an MMU block's pref goes to the store queue flush. DIRECT: fewer steps for TA and RAM. Set before boot." },
 	{ "MMU ASID JTC",    &g_mmu_asidjtc_preset,   OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
 	  "With MMU Model FAST, the JIT keeps the data page cache of 8 recent processes. Set before boot." },
 	{ "MMU Idle X30",    &g_mmu_idle_x30_preset,  OPT_CHOICE, k_idlex30,   0, 0,0,0, NULL,
@@ -1001,6 +1001,8 @@ static Option s_sys[] = {
 	  "ONE ENTRY: a TLB array write changes that entry, not the whole FAST table (P110). Set before boot." },
 	{ "MMU ASID Flush",  &g_mmu_asid_flush_preset, OPT_CHOICE, k_asidflush, 0, 0,0,0, NULL,
 	  "SLOT 0: a process switch clears only the process pages; P1/P2 stay cached (P110). Set before boot." },
+	{ "MMU Page Cache",  &g_mmu_page_cache_preset, OPT_CHOICE, k_onoff,    0, 0,0,0, NULL,
+	  "ON: a larger data page cache, kept through process switches (MMU Model FAST). Set before boot." },
 };
 
 // GOALS.md G11 (online play): the first value is the old path.

@@ -7,6 +7,22 @@
 #define JTC_N 1024
 struct JtcEntry { u32 tag, base; };
 extern JtcEntry g_jtc[4][JTC_N];
+// Row MMU Page Cache (MMU Model FAST): larger tables in place of g_jtc, and behind them one by process: a miss that finds
+// its page there (tag: page, ASID, MD, SV) needs no translation. list: the translated slots (table * 4096 + index), listed a flag for each.
+#define JBIG_N 4096
+struct JL2 { u32 tag, gen, base, pa; };
+struct JBig
+{
+	JtcEntry l1[4][JBIG_N];
+	JL2 l2[JBIG_N];
+	u16 list[4 * JBIG_N];
+	u8 listed[4 * JBIG_N];
+	u32 gen, n;
+	bool on, pref;   // pref: row MMU Pref DIRECT
+};
+extern JBig g_jbig;
+static inline JtcEntry* jmmu_table(u32 t) { return g_jbig.on ? g_jbig.l1[t] : g_jtc[t]; }
+static inline u32 jmmu_table_size() { return g_jbig.on ? JBIG_N : JTC_N; }
 // The exception code a slow path left for the block's exception exit; 0 = none.
 extern volatile u32 g_jmmu_fault;
 

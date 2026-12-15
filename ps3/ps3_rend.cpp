@@ -1566,6 +1566,21 @@ void FASTCALL do_sqw_mmu(u32 dest)
 	sqw_ta_flat(dest, !s_peak_frame);
 }
 
+// Row MMU Pref DIRECT (sh4_mmu_jit.cpp): the flush of dest's queue to the physical address addr; false: the old path.
+bool ps3ta_sqw_at(u32 addr, u32 dest)
+{
+	if (sqw_mmu_ta(addr))
+		sqw_ta_flat(dest, !s_peak_frame);
+	else if (sqw_mmu_ram(addr))
+	{
+		CCALL(CC_SQW);
+		sqw_ram_copy(addr, dest);
+	}
+	else
+		return false;
+	return true;
+}
+
 void ps3ta_store_dma(u32* data, u32 size)
 {
 	if (s_ta_closed)

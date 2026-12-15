@@ -21,12 +21,17 @@ extern "C" int get_wince_hle_preset();
 extern "C" int get_mmu_code_hash_preset();
 extern "C" int get_mmu_asid_flush_preset();
 extern "C" int get_tlb_array_preset();
+extern "C" int get_mmu_page_cache_preset();
+extern "C" int get_mmu_pref_preset();
+// ps3_rend.cpp: a store queue flush to the physical address addr by the flat bodies; false = another target.
+bool ps3ta_sqw_at(u32 addr, u32 dest);
 
 bool g_jit_mmu;
 bool g_jmmu_bcache, g_jmmu_sq, g_jmmu_pref, g_jmmu_asidjtc;
 volatile u32 g_jmmu_fault;
 JtcEntry g_jtc[4][JTC_N] __attribute__((aligned(128)));
 JDisp g_jdisp[JDISP_SETS][2] __attribute__((aligned(128)));
+JBig g_jbig __attribute__((aligned(128)));
 u32 g_jdgen = 1;
 
 void recSh4_Run();
@@ -37,6 +42,7 @@ static struct
 	u32 lookups, fetch_exc, compiles, stale, fd_compile, fills, slow_r, slow_w, data_exc, raises, ifb_exc, ldtlb,
 	    drops, flushes, epochs, hashed, changed, at_edges, bc_fills, bc_evicts, asid, asid_restores, prefs;
 	u32 wce_ticks, wce_qpc, wce_miss, grown, asid0, s0_drops;	// G22: P108, P109, P110 a
+	u32 big_hits, big_evicts;	// row MMU Page Cache: misses its second table answered, pages that lost their slot
 } s_js, s_js_last;
 
 // G22, latched by jmmu_select: rows WinCE Sys Calls (P108), MMU Code Hash (P109), MMU ASID Flush (P110 a).
@@ -127,8 +133,75 @@ static u8 s_own_n[JTC_OWNERS];   // JTC_OWN + 1: the list overflowed, its drop f
 static u32 s_jtc_asid;           // PTEH.ASID of the listed slots
 static u32 s_last_sv;            // MMUCR.SV of the slots and the block cache
 
+// ---- row MMU Page Cache ----
+static void jbig_flush()
+{
+	memset(g_jbig.l1, 0xFF, sizeof(g_jbig.l1));
+	memset(g_jbig.listed, 0, sizeof(g_jbig.listed));
+	g_jbig.n = 0;
+	g_jbig.gen++;
+}
+
+// The translated slots of pages under below go. A P1 or P2 page that took a listed slot stays.
+static void jbig_drop(u32 below)
+{
+	u32 kept = 0;
+	for (u32 i = 0; i < g_jbig.n; i++)
+	{
+		const u32 s = g_jbig.list[i];
+		u32& tag = g_jbig.l1[s / JBIG_N][s % JBIG_N].tag;
+		if ((tag >> 30) != 2 && tag >= below)
+		{
+			g_jbig.list[kept++] = (u16)s;
+			continue;
+		}
+		if ((tag >> 30) != 2)
+			tag = 0xFFFFFFFF;
+		g_jbig.listed[s] = 0;
+	}
+	g_jbig.n = kept;
+}
+
+static inline void jbig_set(u32 t, u32 va, u32 base, bool owned)
+{
+	const u32 idx = (va >> 10) & (JBIG_N - 1), s = t * JBIG_N + idx, tag = va & ~0x3FFu;
+	JtcEntry& e = g_jbig.l1[t][idx];
+	s_js.fills++;
+	s_js.big_evicts += e.tag != 0xFFFFFFFF && e.tag != tag;
+	e.base = base;
+	e.tag = tag;
+	if (owned && !g_jbig.listed[s])
+	{
+		g_jbig.listed[s] = 1;
+		g_jbig.list[g_jbig.n++] = (u16)s;
+	}
+}
+
+static inline JL2& jbig_l2(u32 tag) { return g_jbig.l2[(tag * 2654435761u) >> 20]; }
+static inline u32 jbig_tag(u32 va)
+{
+	return (va & ~0x3FFu) | CCN_PTEH.ASID << 2 | (sr.MD ? 2u : 0u) | (MMUCR_SV(CCN_MMUCR.reg_data) ? 1u : 0u);
+}
+
+// va's page as this process saw it since FAST's table last changed, now in the first table too; null = translate it.
+static inline const JL2* jbig_find(u32 va, u32 w)
+{
+	const u32 region = va >> 29;
+	if (!g_jbig.on || region == 4 || region == 5 || region == 7 || !jmmu_at())
+		return nullptr;
+	const u32 tag = jbig_tag(va);
+	const JL2& e = jbig_l2(tag);
+	if (e.tag != tag || e.gen != g_jbig.gen)
+		return nullptr;
+	s_js.big_hits++;
+	jbig_set((sr.MD ? 2u : 0u) + w, va, e.base, true);
+	return &e;
+}
+
 static void jtc_flush_all()
 {
+	if (g_jbig.on)
+		jbig_flush();
 	memset(g_jtc, 0xFF, sizeof(g_jtc));
 	memset(s_own_n, 0, sizeof(s_own_n));
 	s_js.flushes++;
@@ -136,6 +209,12 @@ static void jtc_flush_all()
 
 static void jtc_drop(u32 e)
 {
+	if (g_jbig.on)
+	{
+		jbig_drop(0xFFFFFFFF);
+		s_js.drops++;
+		return;
+	}
 	const u32 n = s_own_n[e];
 	if (n > JTC_OWN)
 	{
@@ -154,6 +233,8 @@ static void jtc_drop(u32 e)
 // Every translated slot: a new ASID or MMUCR (TI, SV), or a TLB array write. Untranslated slots (P1, P2) stay.
 static void jtc_drop_owned()
 {
+	if (g_jbig.on)
+		return jtc_drop(64);
 	for (u32 e = 0; e < JTC_OWNERS; e++)
 		if (s_own_n[e])
 			jtc_drop(e);
@@ -163,6 +244,8 @@ static void jtc_drop_owned()
 // (VA under 32 MB), as Flycast's mmuAddressLUTFlush(false). The other process slots, P1 and P2 stay.
 static void jtc_drop_slot0()
 {
+	if (g_jbig.on)
+		jbig_drop(0x02000000);
 	for (u32 w = 0; w < 4 * JTC_N / 32; w++)
 	{
 		for (u32 m = s_g22.s0[w]; m; m &= m - 1)
@@ -261,6 +344,16 @@ static void jtc_fill(u32 va, u32 pa, u32 w, int ent)
 	if (!host)
 		return;
 	const u32 t = (sr.MD ? 2u : 0u) + w, idx = (va >> 10) & (JTC_N - 1);
+	if (g_jbig.on)
+	{
+		jbig_set(t, va, host, ent >= 0);
+		if (ent >= 0)
+		{
+			const u32 tag = jbig_tag(va);
+			jbig_l2(tag) = { tag, g_jbig.gen, host, pa & ~0x3FFu };
+		}
+		return;
+	}
 	g_jtc[t][idx].base = host;
 	g_jtc[t][idx].tag = va & ~0x3FFu;
 	s_js.fills++;
@@ -415,7 +508,10 @@ static void jmmu_after_write(u32 pa, u32 v)
 	{
 		// Row TLB Array Writes ONE ENTRY: the P4 handler moved FAST's table by the entries (jx_tlb_one_end).
 		if (g_mmu_fast && get_tlb_array_preset())
+		{
+			g_jbig.gen++;
 			return;
+		}
 		jtc_drop_owned();
 		if (g_mmu_fast)
 			jx_fast_after_write(pa, v);
@@ -458,10 +554,31 @@ template<u32 sz> static inline bool jmmu_xlat(u32 va, u32 w, u32& pa)
 	return true;
 }
 
-template<u32 sz> static inline u64 jmmu_rd(u32 va)
+// A host page keeps SH4 words in host order: where the byte or halfword at va is in it.
+template<u32 sz> static inline void* jbig_at(const JL2& e, u32 va)
+{
+#if HOST_ENDIAN == ENDIAN_BIG
+	const u32 lane = 4 - sz;
+#else
+	const u32 lane = 0;
+#endif
+	return (void*)(uintptr_t)(e.base + ((va & 0x3FF) ^ lane));
+}
+
+template<u32 sz> static __attribute__((noinline)) u64 jmmu_rd(u32 va)
 {
 	JtScope ts(s_jt.rd);
 	u32 pa;
+	const JL2* e = va & ((sz > 4 ? 4 : sz) - 1) ? nullptr : jbig_find(va, 0);
+	if (e)
+	{
+		s_js.slow_r++;
+		pa = e->pa | (va & 0x3FF);
+		if (ts.acc)
+			hot_add(0, pa);
+		return sz == 1 ? *(u8*)jbig_at<1>(*e, va) : sz == 2 ? *(u16*)jbig_at<2>(*e, va) :
+		       sz == 4 ? *(u32*)jbig_at<4>(*e, va) : _vmem_ReadMem64(pa);
+	}
 	if (!jmmu_xlat<sz>(va, 0, pa))
 		return 0;
 	if (ts.acc)
@@ -469,14 +586,50 @@ template<u32 sz> static inline u64 jmmu_rd(u32 va)
 	return sz == 1 ? _vmem_ReadMem8(pa) : sz == 2 ? _vmem_ReadMem16(pa) : sz == 4 ? _vmem_ReadMem32(pa) : _vmem_ReadMem64(pa);
 }
 
-u32 jmmu_rd8(u32 va)  { return (u32)jmmu_rd<1>(va); }
-u32 jmmu_rd16(u32 va) { return (u32)jmmu_rd<2>(va); }
-u32 jmmu_rd32(u32 va) { return (u32)jmmu_rd<4>(va); }
+// The page cache's hits that are not timed: no call and no stack frame, the rest goes to jmmu_rd and jmmu_wr.
+static inline const JL2* jbig_quick(u32 va, u32 w, u32 sz)
+{
+	if (!g_jbig.on || !((s_tick + 1) & 15) || (va & (sz - 1)))
+		return nullptr;
+	const JL2* e = jbig_find(va, w);
+	s_tick += e != nullptr;
+	return e;
+}
+
+template<u32 sz> static inline u32 jmmu_rd_q(u32 va)
+{
+	const JL2* e = jbig_quick(va, 0, sz);
+	if (!e)
+		return (u32)jmmu_rd<sz>(va);
+	s_js.slow_r++;
+	return sz == 1 ? *(u8*)jbig_at<1>(*e, va) : sz == 2 ? *(u16*)jbig_at<2>(*e, va) : *(u32*)jbig_at<4>(*e, va);
+}
+
+u32 jmmu_rd8(u32 va)  { return jmmu_rd_q<1>(va); }
+u32 jmmu_rd16(u32 va) { return jmmu_rd_q<2>(va); }
+u32 jmmu_rd32(u32 va) { return jmmu_rd_q<4>(va); }
 u64 jmmu_rd64(u32 va) { return jmmu_rd<8>(va); }
 
-void jmmu_wr8(u32 va, u32 v)
+// A page with a host address is memory: none of jmmu_after_write's registers.
+template<u32 sz> static inline bool jbig_wr(const JL2* e, u32 va, u32 v)
+{
+	if (!e)
+		return false;
+	s_js.slow_w++;
+	if (sz == 1)
+		*(u8*)jbig_at<1>(*e, va) = (u8)v;
+	else if (sz == 2)
+		*(u16*)jbig_at<2>(*e, va) = (u16)v;
+	else
+		*(u32*)jbig_at<4>(*e, va) = v;
+	return true;
+}
+
+static __attribute__((noinline)) void jmmu_wr8_c(u32 va, u32 v)
 {
 	JtScope ts(s_jt.wr);
+	if (jbig_wr<1>(jbig_find(va, 1), va, v))
+		return;
 	u32 pa;
 	if (jmmu_xlat<1>(va, 1, pa))
 	{
@@ -485,9 +638,11 @@ void jmmu_wr8(u32 va, u32 v)
 	}
 }
 
-void jmmu_wr16(u32 va, u32 v)
+static __attribute__((noinline)) void jmmu_wr16_c(u32 va, u32 v)
 {
 	JtScope ts(s_jt.wr);
+	if (jbig_wr<2>(va & 1 ? nullptr : jbig_find(va, 1), va, v))
+		return;
 	u32 pa;
 	if (jmmu_xlat<2>(va, 1, pa))
 	{
@@ -496,9 +651,11 @@ void jmmu_wr16(u32 va, u32 v)
 	}
 }
 
-void jmmu_wr32(u32 va, u32 v)
+static __attribute__((noinline)) void jmmu_wr32_c(u32 va, u32 v)
 {
 	JtScope ts(s_jt.wr);
+	if (jbig_wr<4>(va & 3 ? nullptr : jbig_find(va, 1), va, v))
+		return;
 	u32 pa;
 	if (jmmu_xlat<4>(va, 1, pa))
 	{
@@ -507,10 +664,34 @@ void jmmu_wr32(u32 va, u32 v)
 	}
 }
 
+void jmmu_wr8(u32 va, u32 v)
+{
+	if (!jbig_wr<1>(jbig_quick(va, 1, 1), va, v))
+		jmmu_wr8_c(va, v);
+}
+
+void jmmu_wr16(u32 va, u32 v)
+{
+	if (!jbig_wr<2>(jbig_quick(va, 1, 2), va, v))
+		jmmu_wr16_c(va, v);
+}
+
+void jmmu_wr32(u32 va, u32 v)
+{
+	if (!jbig_wr<4>(jbig_quick(va, 1, 4), va, v))
+		jmmu_wr32_c(va, v);
+}
+
 void jmmu_wr64(u32 va, u64 v)
 {
 	JtScope ts(s_jt.wr);
 	u32 pa;
+	if (const JL2* e = va & 3 ? nullptr : jbig_find(va, 1))
+	{
+		s_js.slow_w++;
+		_vmem_WriteMem64(e->pa | (va & 0x3FF), v);
+		return;
+	}
 	if (jmmu_xlat<8>(va, 1, pa))
 	{
 		_vmem_WriteMem64(pa, v);
@@ -520,6 +701,8 @@ void jmmu_wr64(u32 va, u64 v)
 
 bool jmmu_page(u32 va)
 {
+	if (jbig_find(va, 0))
+		return true;
 	const u32 pa = jx_wait_phys(va, 0);
 	if (pa == 0xFFFFFFFF || !jmmu_at() || !jtc_host(pa))
 		return false;
@@ -533,6 +716,12 @@ u32 jmmu_pref(u32 dest)
 {
 	JtScope ts(s_jt.pref);
 	s_js.prefs++;
+	if (g_jbig.pref)
+	{
+		const u32 p = jx_sq_phys(dest);
+		if (p != 0xFFFFFFFF && ps3ta_sqw_at(p & ~31u, dest))
+			return 0;
+	}
 	const u32 code = jx_pref(dest);
 	if (code)
 	{
@@ -558,6 +747,7 @@ void jmmu_utlb_changed(u32 entry)
 	if (!g_jit_mmu)
 		return;
 	s_js.ldtlb++;
+	g_jbig.gen++;	// a page of another size or ASID may come first now
 	if (!g_mmu_fast)
 		jtc_drop(entry & 63);
 	const u32 v = CCN_MMUCR.reg_data;
@@ -572,6 +762,7 @@ void jmmu_fast_changed()
 	if (!g_jit_mmu)
 		return;
 	jtc_drop(64);
+	g_jbig.gen++;
 	g_jdgen++;
 	s_jtc_tgen++;
 }
@@ -775,6 +966,8 @@ void jmmu_select(bool on)
 	s_g22.hle = on && get_wince_hle_preset();
 	s_g22.ext = on && get_mmu_code_hash_preset();
 	s_g22.asid0 = on && g_mmu_fast && get_mmu_asid_flush_preset();	// FAST only, as Flycast's FAST_MMU
+	g_jbig.on = on && g_mmu_fast && !g_jmmu_asidjtc && get_mmu_page_cache_preset();
+	g_jbig.pref = g_jmmu_pref && get_mmu_pref_preset() == 2;
 	s_g22.last = update_cnt + (u32)sys_pending();
 	s_g22.slices = 0;
 	memset(s_g22.s0, 0, sizeof(s_g22.s0));
@@ -800,10 +993,10 @@ void jmmu_select(bool on)
 		sh4_cpu.Run = recSh4_Run;
 		sh4_cpu.ResetCache = jmmu_reset_cache;
 		printf("[fullmmu] MMU JIT: blocks by (vaddr, paddr, mode) in 1 KB pages, JTC %u x 4, JIT RM 2/3 ACCEPT; AT 1 blocks"
-		       " without fastmem, SQ shapes, constprop, DVE, DYN_IC and BCACHE\n", (u32)JTC_N);
-		printf("[fullmmu] MMU JIT rows: block cache %s (%u x 2 entries), SQ stores %s, pref %s, ASID JTC %s | WinCE"
+		       " without fastmem, SQ shapes, constprop, DVE, DYN_IC and BCACHE\n", jmmu_table_size());
+		printf("[fullmmu] MMU JIT rows: block cache %s (%u x 2 entries), SQ stores %s, pref %s, ASID JTC %s, page cache %u | WinCE"
 		       " calls %s, code hash EXTENT %s, ASID flush SLOT 0 %s\n", g_jmmu_bcache ? "ON" : "OFF", (u32)JDISP_SETS,
-		       g_jmmu_sq ? "INLINE" : "C", g_jmmu_pref ? "JIT" : "IFB", g_jmmu_asidjtc ? "ON" : "OFF",
+		       g_jmmu_sq ? "INLINE" : "C", g_jbig.pref ? "DIRECT" : g_jmmu_pref ? "JIT" : "IFB", g_jmmu_asidjtc ? "ON" : "OFF", (u32)g_jbig.on,
 		       s_g22.hle ? "ON" : "OFF", s_g22.ext ? "ON" : "OFF", s_g22.asid0 ? "ON" : "OFF");
 	}
 	else if (sh4_cpu.ResetCache == jmmu_reset_cache)
@@ -837,8 +1030,9 @@ void jmmu_stats(double seconds)
 	hr[hot_top(0, hr, sizeof(hr))] = 0;
 	hl[hot_top(1, hl, sizeof(hl))] = 0;
 	hc[hot_top(2, hc, sizeof(hc))] = 0;
-	printf("[jmmu] prefs %u, ASID switches %u (restored %u, slot 0 %u: %u slots) | hot slow r:%s | hot lookups:%s"
-	       " | changed pages:%s\n", D(prefs), D(asid), D(asid_restores), D(asid0), D(s0_drops), hr, hl, hc);
+	printf("[jmmu] prefs %u, ASID switches %u (restored %u, slot 0 %u: %u slots), page cache hits %u evicts %u | hot slow r:%s | hot lookups:%s"
+	       " | changed pages:%s\n", D(prefs), D(asid), D(asid_restores), D(asid0), D(s0_drops),
+	       D(big_hits), D(big_evicts), hr, hl, hc);
 #undef T
 #undef D
 	s_js_last = s_js;

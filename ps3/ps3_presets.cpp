@@ -301,7 +301,7 @@ int g_mmu_jit_preset       = 1;   // the full MMU's engine: 0 the interpreter, 1
 int g_mmu_fast_preset      = 1;   // 1 = each TLB entry loaded stays; no ITLB, protection or first-write checks (FAST_MMU, HW)
 int g_mmu_bcache_preset    = 1;   // 1 = the MMU JIT finds the next block in a cache before its C lookup (HW)
 int g_mmu_sq_preset        = 1;   // 1 = an MMU block writes the store queues itself, not through C (HW)
-int g_mmu_pref_preset      = 1;   // 1 = an MMU block's pref calls the store queue flush, not the MMU interpreter
+int g_mmu_pref_preset      = 2;   // 1 = an MMU block's pref calls the store queue flush; 2 = its TA and RAM bodies at once
 int g_mmu_asidjtc_preset   = 0;   // 1 = with MMU Model FAST, the JTC of each recent ASID is kept for its next switch
 // GOALS.md G11 (online play): 0 is the old path. Default DCNET since 2026-10-18 (Matt), after the HW success.
 int g_modem_preset         = 1;   // 1 = Flycast's modem, no V.42, dials DCNet; a flash with no dial-up account gets Flycast's
@@ -326,6 +326,7 @@ int g_mmu_idle_x30_preset  = 0;   // 1 = with the MMU JIT, the idle rule AUTO st
 int g_wince_hle_preset     = 0;   // 1 = Windows CE GetTickCount and QueryPerformanceCounter answered in the JIT (P108)
 int g_mmu_code_hash_preset = 0;   // 1 = an MMU code page hashes only the bytes its blocks read (P109)
 int g_tlb_array_preset     = 0;   // 1 = a UTLB/ITLB array write changes one entry, not the whole FAST table (P110 b)
+int g_mmu_page_cache_preset = 0;  // 1 = the MMU JIT keeps 4096 pages a table, and those of other processes behind it
 int g_mmu_asid_flush_preset = 0;  // 1 = an ASID change clears only the process slots; P1/P2 stay (P110 a)
 // GOALS.md G24-G26 (GitHub reports of 2026-10-31): 0 is the old path in every one; a row is off until it is cleared on
 // hardware.
@@ -534,6 +535,7 @@ static const CfgItem s_items[] = {
 	{ "MmuCodeHash",   &g_mmu_code_hash_preset },
 	{ "TlbArrayWrites", &g_tlb_array_preset },
 	{ "MmuAsidFlush",  &g_mmu_asid_flush_preset },
+	{ "MmuPageCache",  &g_mmu_page_cache_preset },
 	{ "Modem",         &g_modem_preset },
 	{ "AdvancedMode",  &g_advanced_preset },
 	{ "GameSettings",  &g_game_cfg_preset },
@@ -1044,6 +1046,7 @@ static const CfgItem s_sys_items[] = {
 	{ "MmuCodeHash",   &g_mmu_code_hash_preset },
 	{ "TlbArrayWrites", &g_tlb_array_preset },
 	{ "MmuAsidFlush",  &g_mmu_asid_flush_preset },
+	{ "MmuPageCache",  &g_mmu_page_cache_preset },
 };
 #define SYS_ITEMS (sizeof(s_sys_items) / sizeof(s_sys_items[0]))
 
@@ -1387,6 +1390,8 @@ int get_wince_hle_preset()     { return g_wince_hle_preset; }
 int get_mmu_code_hash_preset() { return g_mmu_code_hash_preset; }
 int get_tlb_array_preset()     { return g_tlb_array_preset; }
 int get_mmu_asid_flush_preset() { return g_mmu_asid_flush_preset; }
+int get_mmu_page_cache_preset() { return g_mmu_page_cache_preset; }
+int get_mmu_pref_preset()      { return g_mmu_pref_preset; }
 int get_cd_rules_preset()      { return g_cd_rules_preset; }
 int get_yuv_hash_preset()      { return g_yuv_hash_preset; }
 }

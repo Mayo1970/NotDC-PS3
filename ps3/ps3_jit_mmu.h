@@ -21,12 +21,13 @@ static inline void jm_ld(u32 D, u32 d, u32 A)  { ppc_emit(0xE8000000 | (D << 21)
 
 // The JTC lookup of areg (junk above its low word allowed; scratch r0, r11, r12; tbl below 2 GB): a hit leaves r11 = the
 // host page, r0 = the offset (big-endian lane); the tag keeps the alignment bits, so a misaligned access takes the bne.
-static inline ppc_label* emit_jtc_lookup(u32 areg, u32 tbl, u32 sz)
+// big: row MMU Page Cache, tables of 4096 entries.
+static inline ppc_label* emit_jtc_lookup(u32 areg, u32 tbl, u32 sz, bool big = false)
 {
 	const s32 lo = (s16)(tbl & 0xFFFF);
 	const u32 ha = (tbl - (u32)lo) >> 16;
 	const u32 mb = sz == 1 ? 0 : sz == 2 ? 31 : sz == 4 ? 30 : 29;
-	ppc_rlwinmx(ppc_r12, areg, 25, 19, 28, 0);		// ((va >> 10) & 1023) * 8
+	ppc_rlwinmx(ppc_r12, areg, 25, big ? 17 : 19, 28, 0);		// ((va >> 10) & 1023, or & 4095) * 8
 	ppc_addis(ppc_r11, ppc_r12, ha);
 	ppc_lwz(ppc_r12, ppc_r11, (u32)lo);			// the tag
 	ppc_rlwinmx(ppc_r0, areg, 0, mb, 21, 0);		// the page and the alignment bits

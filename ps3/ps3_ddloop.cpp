@@ -122,7 +122,7 @@ extern "C" u32 dd_loop_call(u32 cycles, u32 pc, u32 head)
 	// SR.FD: the block raises the exception.
 	if (!sr.FD && !fpscr.PR)
 	{
-		const DdMem mem = { g_jtc[sr.MD ? 2 : 0], jmmu_page };
+		const DdMem mem = { jmmu_table(sr.MD ? 2 : 0), jmmu_table_size() - 1, jmmu_page };
 		NlState s = { &xf[0], &fr[0], &r[0], (u32*)&sr.T, &fpul };
 		if (!clip)
 			dd_draw(s, mem, head, (s32)cycles, &rv);

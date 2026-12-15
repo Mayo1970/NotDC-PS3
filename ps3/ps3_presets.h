@@ -274,6 +274,7 @@ extern int g_pt_aniso_preset, g_pad_reconnect_preset, g_gd_pio_ring_preset, g_sw
 extern int g_bg_bias_preset, g_dst_select_preset, g_list_init_keep_preset, g_jit_smc_preset;
 extern int g_audio_starve_preset, g_cfg_repair_preset, g_cfg_rev;
 extern int g_mmu_idle_x30_preset, g_wince_hle_preset, g_mmu_code_hash_preset, g_tlb_array_preset, g_mmu_asid_flush_preset;
+extern int g_mmu_page_cache_preset;
 // GOALS.md G24-G26 (user report fixes of 2026-10-31): one row each, on the page of the code it changes.
 extern int g_game_patch_preset, g_cd_rules_preset, g_pal_latch_preset, g_yuv_hash_preset, g_neg_w_preset;
 extern int g_render_wait_preset, g_vmu_media_preset;

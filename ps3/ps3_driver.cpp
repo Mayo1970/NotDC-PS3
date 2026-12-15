@@ -3954,7 +3954,7 @@ static void mmu_readm(DecodedBlock* block,shil_opcode* op)
 	}
 	const u32 areg=mmu_addr(op,ppc_rarg1);
 	ColdFrag& c=cold_new();
-	c.beq=emit_jtc_lookup(areg,s_jm_tbl_r,sz);
+	c.beq=emit_jtc_lookup(areg,s_jm_tbl_r,sz,g_jbig.on);
 	if (sz==8)
 		emit_jtc_load_pair(ppc_rrv0,ppc_rrv1,fd0,fd0==0xFF ? 0xFF : fd0+1);
 	else
@@ -4014,7 +4014,7 @@ static void mmu_writem(shil_opcode* op)
 		}
 	}
 	ColdFrag& c=cold_new();
-	c.beq=emit_jtc_lookup(areg,s_jm_tbl_w,sz);
+	c.beq=emit_jtc_lookup(areg,s_jm_tbl_w,sz,g_jbig.on);
 	if (sz==8)
 		emit_jtc_store_pair(ppc_rarg2,ppc_rarg3,fs0,fs0==0xFF ? 0xFF : fs0+1);
 	else
@@ -4075,9 +4075,9 @@ DynarecCodeEntry* ngen_Compile(DecodedBlock* block,bool force_checks)
 	s_jm=g_jit_mmu;
 	s_jm_at=s_jm && jmmu_at();
 	s_jm_link=!s_jm || mmu_links_ok(block);
-	verify((uintptr_t)&g_jtc[4][0] < 0x7FFF8000u);
-	s_jm_tbl_r=(u32)(uintptr_t)&g_jtc[sr.MD ? 2 : 0][0];
-	s_jm_tbl_w=(u32)(uintptr_t)&g_jtc[sr.MD ? 3 : 1][0];
+	s_jm_tbl_r=(u32)(uintptr_t)jmmu_table(sr.MD ? 2 : 0);
+	s_jm_tbl_w=(u32)(uintptr_t)jmmu_table(sr.MD ? 3 : 1);
+	verify(s_jm_tbl_w+sizeof(g_jbig.l1[0]) < 0x7FFF8000u);
 	s_jm_sq=s_jm_at && g_jmmu_sq;
 	s_jm_md=sr.MD!=0;
 
