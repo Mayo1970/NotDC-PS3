@@ -95,6 +95,10 @@ $(BUILD)/ps3/ps3_idlewait.o: CXXFLAGS += -mminimal-toc
 $(BUILD)/ps3/ps3_nlloop.o: CXXFLAGS += -mminimal-toc -ffp-contract=off
 # Row JIT D3D LOOPS: the same.
 $(BUILD)/ps3/ps3_ddloop.o: CXXFLAGS += -mminimal-toc -ffp-contract=off
+# Row JIT NINJA STRIP: the same.
+$(BUILD)/ps3/ps3_nsloop.o: CXXFLAGS += -mminimal-toc -ffp-contract=off
+# Row JIT NL DIFFUSE: the same.
+$(BUILD)/ps3/ps3_ndloop.o: CXXFLAGS += -mminimal-toc -ffp-contract=off
 
 # --no-multi-toc: a split TOC emits r2off stubs that hang the PS3 at boot.
 # --wrap: stdout has no console; ps3/ps3_main.cpp sends it to the UDP log.

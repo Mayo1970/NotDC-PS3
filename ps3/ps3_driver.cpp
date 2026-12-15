@@ -366,9 +366,18 @@ extern "C" u32 nl_loop_call(u32 cycles, u32 pc);
 extern "C" void nl_loop_dump(double seconds);
 // Row JIT D3D LOOPS (ps3_ddloop.cpp): the native call at the heads of Windows CE's Direct3D loops.
 extern "C" int get_jit_dd_loop_preset();
+extern "C" int get_jit_ninja_strip_preset();
 extern "C" u32 dd_loop_match(u32 pc, u32 delta, u32* done);
 extern "C" u32 dd_loop_call(u32 cycles, u32 pc, u32 head);
 extern "C" void dd_loop_dump(double seconds);
+// Row JIT NINJA STRIP (ps3_nsloop.cpp): the native call at the heads of the Ninja library's strip copy loop.
+extern "C" u32 ns_loop_match(u32 pc, u32* done);
+extern "C" u32 ns_loop_call(u32 cycles, u32 pc, u32 head);
+extern "C" void ns_loop_dump(double seconds);
+extern "C" int get_jit_nl_diffuse_preset();
+extern "C" u32 nd_loop_match(u32 pc, u32* done);
+extern "C" u32 nd_loop_call(u32 cycles, u32 pc, u32 head);
+extern "C" void nd_loop_dump(double seconds);
 // Rows JIT WAIT RULE and JIT CRI IDLE (ps3_idlewait.cpp).
 extern "C" int get_jit_wait_rule_preset();
 extern "C" int get_jit_wait_mmu_preset();
@@ -2570,6 +2579,8 @@ extern "C" void hotblocks_dump(double seconds,double vt_k)
 	{
 		nl_loop_dump(seconds);
 		dd_loop_dump(seconds);
+		ns_loop_dump(seconds);
+		nd_loop_dump(seconds);
 		idle_wait_dump(seconds);
 	}
 
@@ -3789,8 +3800,8 @@ static void emit_nl_loop(const DecodedBlock* block,DynarecCodeEntry* rv,u32 done
 	none->MarkLabel();
 }
 
-// Row JIT D3D LOOPS, as emit_nl_loop: the native loop may also stop at another head of the loop, through next_pc.
-static void emit_dd_loop(const DecodedBlock* block,DynarecCodeEntry* rv,u32 head,u32 done)
+// Rows JIT D3D LOOPS and JIT NINJA STRIP, as emit_nl_loop: the native loop may also stop at another head, through next_pc.
+static void emit_dd_loop(const DecodedBlock* block,DynarecCodeEntry* rv,u32 head,u32 done,u32 (*call)(u32,u32,u32))
 {
 	emit_prof(block->start);
 	reg_flush_all();
@@ -3799,7 +3810,7 @@ static void emit_dd_loop(const DecodedBlock* block,DynarecCodeEntry* rv,u32 head
 	ppc_li(ppc_rarg1,block->start);
 	ppc_clrldi32(ppc_rarg1,ppc_rarg1);
 	ppc_li(ppc_rarg2,head);
-	ppc_call_c(&dd_loop_call);
+	ppc_call_c(call);
 	ppc_cmpi(ppc_cr0,ppc_rrv0,0,0);
 	ppc_label* none=ppc_CreateLabel();
 	ppc_bcx(BO_TRUE,BI_CR0_EQ,0,0,0);
@@ -4088,7 +4099,11 @@ DynarecCodeEntry* ngen_Compile(DecodedBlock* block,bool force_checks)
 		emit_nl_loop(block,rv,done);
 	u32 dd_done;
 	if (const u32 head=s_jm_at ? dd_loop_match(block->start,g_dec_code_delta,&dd_done) : 0)
-		emit_dd_loop(block,rv,head,dd_done);
+		emit_dd_loop(block,rv,head,dd_done,&dd_loop_call);
+	if (const u32 head=s_jm ? 0 : ns_loop_match(block->start,&dd_done))
+		emit_dd_loop(block,rv,head,dd_done,&ns_loop_call);
+	if (const u32 head=s_jm ? 0 : nd_loop_match(block->start,&dd_done))
+		emit_dd_loop(block,rv,head,dd_done,&nd_loop_call);
 	ngen_Begin(block,force_checks);
 	// MMU JIT (P38): SR.FD set, with an FPU op in the block: the FPU-disabled exception at its start (Flycast). The
 	// decoder compiles no such block with FD set; this one ran before with FD clear.
@@ -6083,10 +6098,11 @@ static void ps3_jit_dump_toggles()
 	       get_jit_idle_rule_preset(), get_jit_pr_moves_preset(), get_jit_rm_any_preset(), get_jit_idle_hash_preset(),
 	       get_jit_sq_copy_preset(), get_jit_x30_fwd_preset(), get_jit_task_idle_preset(), get_jit_auto_checks_preset(),
 	       get_jit_ta_slot_preset());
-	printf("[jitcfg] coldsplit=%d shortforms=%d schedule=%d paircalls=%d sbp=%d timerskip=%d nlloop=%d fmvx30=%d waitrule=%d waitmmu=%d criidle=%d loadclear=%d nlloop08=%d ddloop=%d\n", get_jit_cold_split_preset(),
+	printf("[jitcfg] coldsplit=%d shortforms=%d schedule=%d paircalls=%d sbp=%d timerskip=%d nlloop=%d fmvx30=%d waitrule=%d waitmmu=%d criidle=%d loadclear=%d nlloop08=%d ddloop=%d nsloop=%d ndloop=%d\n", get_jit_cold_split_preset(),
 	       get_jit_short_forms_preset(), get_jit_schedule_preset(), get_jit_pair_calls_preset(), get_jit_sbp_preset(),
 	       get_jit_timer_skip_preset(), get_jit_nl_loop_preset(), get_jit_fmv_x30_preset(),
-	       get_jit_wait_rule_preset(), get_jit_wait_mmu_preset(), get_jit_cri_idle_preset(), get_jit_load_clear_preset(), get_jit_nl_loop08_preset(), get_jit_dd_loop_preset());
+	       get_jit_wait_rule_preset(), get_jit_wait_mmu_preset(), get_jit_cri_idle_preset(), get_jit_load_clear_preset(), get_jit_nl_loop08_preset(), get_jit_dd_loop_preset(),
+	       get_jit_ninja_strip_preset(), get_jit_nl_diffuse_preset());
 }
 
 // Plan 5.40 probe, once at boot: what FPSCR.NI does on this PPE to a denormal result and operand, and what each
