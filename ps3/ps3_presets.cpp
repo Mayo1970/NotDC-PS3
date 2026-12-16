@@ -69,6 +69,7 @@ int g_yuv_conv_fast_preset = 1;   // 1 = the TA YUV converter reads plane words,
 int g_vram_direct_preset   = 0;   // 1 = SQ/DMA runs on the 32-bit VRAM bus map the address once per bank stretch (P55)
 int g_lmmode_preset        = 1;   // 1 = SQ and ch2 DMA to 0x11/0x13 take the bus SB_LMMODE0/1 selects (P7, HW)
 int g_fb_watch_preset      = 0;   // 1 = a 32-bit VRAM write into the shown frame presents it at vblank (P26)
+int g_fb_mark_sof2_preset  = 2;   // 1 = no mark at FB_W_SOF2 unless interlaced; 2 = also at the last PVR-written word (HW)
 int g_bump_map_preset      = 1;   // 1 = bump-map texels and the offset colour drawn by a bump program (plan 3j, HW)
 // Bundle 3 (plan section 7), the TEXTURES page: 0 is the old path in every one. Defaults since 2026-10-10 (Matt).
 int g_mipmap_preset        = 1;   // 1 = a mipmapped texture gets its whole mip chain, not level 0 only (P45, HW)
@@ -626,6 +627,7 @@ static const CfgItem s_items[] = {
 	{ "P4Mirror",      &g_p4_mirror_preset },
 	{ "OcrBanks",      &g_ocr_banks_preset },
 	{ "Ch2DmaFix",     &g_ch2_dma_fix_preset },
+	{ "FbMarkSof2",    &g_fb_mark_sof2_preset },
 	{ "RttReadback",   &g_rtt_readback_preset },
 	{ "RttScaler",     &g_rtt_scaler_preset },
 	{ "RttSize",       &g_rtt_size_preset },
@@ -957,6 +959,7 @@ static const CfgItem s_out_items[] = {
 	{ "FrameHold",     &g_frame_hold_preset },
 	{ "DropPolicy",    &g_drop_policy_preset },
 	{ "FbWatch",       &g_fb_watch_preset },
+	{ "FbMarkSof2",    &g_fb_mark_sof2_preset },
 	{ "SpeFbConvert",  &g_spe_fbconv_preset },
 	{ "XScaler",       &g_x_scaler_preset },
 	{ "CfgRepair",     &g_cfg_repair_preset },

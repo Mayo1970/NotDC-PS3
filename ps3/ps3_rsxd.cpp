@@ -230,6 +230,25 @@ void ps3rsxd_tex_name(u32 name, RsxdTex* o)
 	o->obj = 0xFFFFFFFFu;
 }
 
+bool ps3rsxd_texel(u32 name, u32 x, u32 y, u32* argb)
+{
+	if (!t_name(name))
+		return false;
+	const RtTex* t = &RT.t[name & ~T_NAME];
+	if (!t->data || x >= t->w || y >= t->h)
+		return false;
+	u32 off;
+	if (t->swz)
+	{
+		rt_tables(t->w, t->h);
+		off = (RT.swz_y[y] | RT.swz_x[x]) * 4;
+	}
+	else
+		off = y * (t->fixed_pitch ? t->fixed_pitch : rt_pitch(t->w)) + x * 4;
+	*argb = *(volatile const u32*)(t->data + off);
+	return true;
+}
+
 // obj's words with its own sampler fields; false: it has no texels.
 static bool tobj_fields(u32 obj, RsxdTex* o)
 {

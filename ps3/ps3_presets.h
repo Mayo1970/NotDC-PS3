@@ -56,6 +56,7 @@ extern int g_yuv_conv_fast_preset;
 extern int g_vram_direct_preset;
 extern int g_lmmode_preset;
 extern int g_fb_watch_preset;
+extern int g_fb_mark_sof2_preset;
 extern int g_bump_map_preset;
 extern int g_mipmap_preset;
 extern int g_aniso_preset;

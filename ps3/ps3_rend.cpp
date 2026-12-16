@@ -3842,6 +3842,36 @@ static void native_end(const ScreenView& pic, u32 sh)
 	reset_param_cache();
 }
 
+// Texture Filter dump: each textured polygon once (its first strip), at most 200.
+static __attribute__((noinline, cold)) void dump_tex_polys()
+{
+	u32 last = 0xFFFFFFFFu, n = 0;
+	for (u32 i = 0; i < s_rl.nstrip && n < 200; i++)
+	{
+		const DcStrip& st = s_rl.strip[i];
+		if (st.param == last)
+			continue;
+		last = st.param;
+		const DcParam& p = s_rl.param[st.param];
+		if (!p.pcw.Texture || !st.count)
+			continue;
+		float xyuv[16];
+		u32 col[4];
+		const u32 c = st.count < 4 ? st.count : 4;
+		for (u32 k = 0; k < c; k++)
+		{
+			const DcVertex& v = s_rl.vtx[st.first + k];
+			xyuv[k * 4] = v.x;
+			xyuv[k * 4 + 1] = v.y;
+			xyuv[k * 4 + 2] = v.u;
+			xyuv[k * 4 + 3] = v.v;
+			col[k] = v.col;
+		}
+		ps3tex_dump_poly(st.param, st.list, p.pcw.full, p.isp.full, p.tsp.full, p.tcw.full, xyuv, col, c);
+		n++;
+	}
+}
+
 static void draw_frame()
 {
 	u32 sw, sh;
@@ -3849,6 +3879,8 @@ static void draw_frame()
 
 	// draw_scene binds no list param without strips.
 	ps3tex_frame_begin(s_rl.param, s_rl.nstrip ? s_rl.nparam : 0);
+	if (ps3tex_dump_take())
+		dump_tex_polys();
 	reset_gl_state();
 
 	rglDisable(GL_SCISSOR_TEST);
@@ -4142,15 +4174,71 @@ static u32 s_fb_pix[FB2D_W * FB2D_H];
 static u32 s_fb_tex;
 static u32 s_stat_fb_presents;
 
+// FB Mark: SOF2 skips FB_W_SOF2 unless interlaced; END also moves the mark (off) to the last word the PVR writes.
+// CvS2 samples word 0 of its framebuffers as a white texture. The first 16 changes per row value print.
+static struct { u32 sof1, sof2, il, n, off; int row; } s_fbmark = { 0, 0, 0, 0, 0, -1 };
+
+// The region array's bottom tile row and its rightmost tile there, in pixels (snapshot_region_box's walk).
+static void fb_mark_tile(u32* tx, u32* ty)
+{
+	const bool type1 = ((FPU_PARAM_CFG >> 21) & 1) == 0;
+	u32 addr = REGION_BASE, size = (type1 ? 5 : 6) * 4;
+	if (g_region_array_preset)
+		region_entry(&addr, &size);
+	u32 x1 = 0, y1 = 0;
+	for (u32 k = 0; k < 3000; k++, addr += size)
+	{
+		const u32 tile = vri(addr), x = (tile >> 2) & 63, y = (tile >> 8) & 63;
+		if (y > y1 || (y == y1 && x > x1))
+		{
+			x1 = x;
+			y1 = y;
+		}
+		if (tile >> 31)
+			break;
+	}
+	*tx = x1 * 32 + 31;
+	*ty = y1 * 32 + 31;
+}
+
 static void fb_stamp_magic()
 {
-	vwi(s_snap.fb_w_sof1, FB_PRESENT_MAGIC);
-	vwi(s_snap.fb_w_sof2, FB_PRESENT_MAGIC);
+	const u32 il = (s_snap.scaler_ctl >> 17) & 1;
+	const int row = g_fb_mark_sof2_preset;
+	u32 tx = 0, ty = 0, x = 0, y = 0;
+	const u32 pack = s_snap.fb_w_ctrl & 7, bpp = pack == 4 ? 3 : (pack == 5 || pack == 6) ? 4 : 2;
+	const u32 stride = (s_snap.fb_w_linestride & 0x1FF) * 8;
+	s_fbmark.off = 0;
+	if (row == 2)
+	{
+		fb_mark_tile(&tx, &ty);
+		x = std::min(tx, s_snap.fb_x_clip_max);
+		y = std::min(ty, s_snap.fb_y_clip_max);
+		s_fbmark.off = (y * (stride ? stride : 640 * bpp) + x * bpp) & ~3u;
+	}
+	if (row != s_fbmark.row)
+		s_fbmark.n = 0;
+	if (s_fbmark.n < 16 && (s_snap.fb_w_sof1 != s_fbmark.sof1 || s_snap.fb_w_sof2 != s_fbmark.sof2 ||
+	                        il != s_fbmark.il || row != s_fbmark.row))
+	{
+		s_fbmark.sof1 = s_snap.fb_w_sof1;
+		s_fbmark.sof2 = s_snap.fb_w_sof2;
+		s_fbmark.il = il;
+		s_fbmark.row = row;
+		s_fbmark.n++;
+		printf("[fbmark] sof1 %06X sof2 %06X interlace %u row %d clip x %u-%u y %u-%u stride %u ctrl %X tile %u %u "
+		       "pixel %u %u mark +%X\n", s_snap.fb_w_sof1, s_snap.fb_w_sof2, il, row, s_snap.fb_x_clip_min,
+		       s_snap.fb_x_clip_max, s_snap.fb_y_clip_min, s_snap.fb_y_clip_max, stride, s_snap.fb_w_ctrl, tx, ty, x, y,
+		       s_fbmark.off);
+	}
+	vwi(s_snap.fb_w_sof1 + s_fbmark.off, FB_PRESENT_MAGIC);
+	if (!row || il)
+		vwi(s_snap.fb_w_sof2 + s_fbmark.off, FB_PRESENT_MAGIC);
 }
 
 static bool fb_needs_present()
 {
-	return vri(FB_R_SOF1 & ~3u) != FB_PRESENT_MAGIC;
+	return vri((FB_R_SOF1 & ~3u) + s_fbmark.off) != FB_PRESENT_MAGIC;
 }
 
 // TR3: the VRAM read stays on the SH4 thread, so the pixels are the ones the
@@ -5365,7 +5453,7 @@ void VBlank()
 	if ((s_snap.blank || present_fb_convert()) && rth_run(JOB_PRESENT, 0))
 	{
 		// Mark what is now on screen; the next write by the game clears the mark.
-		vwi(s_snap.fb_r_sof1, FB_PRESENT_MAGIC);
+		vwi(s_snap.fb_r_sof1 + s_fbmark.off, FB_PRESENT_MAGIC);
 		g_fb_dirty = false;
 		if (marked && watched)
 			s_stat_fb_watch++;

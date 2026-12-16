@@ -333,6 +333,7 @@ static const char* k_cddarules[] = { "OFF", "ON", "+ LEAD-OUT", NULL };
 static const char* k_div32[]     = { "OLD", "FIXED", NULL };
 static const char* k_aniso[]     = { "1x", "2x", "4x", "8x", "16x", NULL };
 static const char* k_texfilter[] = { "GAME", "NEAREST", "LINEAR", NULL };
+static const char* k_fbmark[] = { "OLD", "SOF2", "END", NULL };
 static const char* k_volcap[]    = { "4096", "8192", NULL };
 static const char* k_badrec[]    = { "FATAL", "SKIP", NULL };
 static const char* k_trdepth[]   = { "GAME", "OFF IF SORTED", NULL };
@@ -581,6 +582,8 @@ static Option s_video[] = {
 	  "SQ and DMA texture writes take the bus SB_LMMODE0/1 selects (P7). Live." },
 	{ "FB Write Watch",  &g_fb_watch_preset,      OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
 	  "A CPU write into the shown frame presents it at the next vblank (P26). Live." },
+	{ "FB Mark",         &g_fb_mark_sof2_preset,  OPT_CHOICE, k_fbmark,    0, 0,0,0, NULL,
+	  "END marks the last word the PVR writes; SOF2 skips FB_W_SOF2. Live." },
 	{ "Bump Maps",       &g_bump_map_preset,      OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
 	  "Bump-map polygons shade their texture with the offset colour (3j). Live." },
 	{ "X Scaler",        &g_x_scaler_preset,      OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
@@ -1663,7 +1666,8 @@ static int* const k_live_opts[] = {
 	&g_x_scaler_preset, &g_debug_gdrom, &g_jit_ccalls_preset, &g_arm7_idle_skip_preset,
 	&g_aica_kyonb_preset, &g_ta_sq_direct_preset, &g_tex_slot_hash_preset, &g_depth_float_preset,
 	&g_yuv_block_preset, &g_frame_hold_preset, &g_yuv_conv_fast_preset, &g_vram_direct_preset, &g_lmmode_preset,
-	&g_fb_watch_preset, &g_bump_map_preset, &g_gd_position_preset, &g_gd_scd_q_preset, &g_cdda_miss_preset,
+	&g_fb_watch_preset, &g_fb_mark_sof2_preset, &g_bump_map_preset, &g_gd_position_preset, &g_gd_scd_q_preset,
+	&g_cdda_miss_preset,
 	&g_gd_speed_preset, &g_gd_dma_fix_preset, &g_gd_cmd_fix_preset, &g_gd_set_mode_preset, &g_sector_2340_preset,
 	&g_disc_swap_preset, &g_mipmap_preset, &g_aniso_preset, &g_tex_filter_preset, &g_vq_formats_preset,
 	&g_int_clamp_preset, &g_face_reset_preset, &g_tr_volumes_preset, &g_volume_cap_preset, &g_ta_bad_rec_preset,

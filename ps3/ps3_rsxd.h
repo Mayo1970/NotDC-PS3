@@ -119,6 +119,8 @@ bool ps3rsxd_tri_strip(u32 first, u32 count, const void* param, u32 slot);
 bool ps3rsxd_tris_end();
 // ps3_tex.cpp: the object words of the texture with name name, without the sampler (filter, wrap, ctrl's aniso).
 void ps3rsxd_tex_name(u32 name, RsxdTex* out);
+// Texture Filter dump: level 0's texel (x, y) of name as the RSX reads it (A8R8G8B8); false: no texels.
+bool ps3rsxd_texel(u32 name, u32 x, u32 y, u32* argb);
 
 // The texture calls, on GL_TEXTURE_2D with GL_RGBA bytes, into the emitter's table. rglTexHint: RSXD_HINT_*.
 enum { RSXD_HINT_LINEAR, RSXD_HINT_MIPMAPS };

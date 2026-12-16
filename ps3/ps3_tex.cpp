@@ -75,6 +75,8 @@ static int s_bump = -1;
 // Bundle 3, latched per frame. Mipmaps (P45) and VQ Formats (P25) change what a texture holds: a switch clears
 // the cache. Anisotropic (index of k_aniso) and Texture Filter (P52) are sampler state only.
 static int s_mips = -1, s_vqfmt = -1, s_aniso, s_filter;
+// Texture Filter dump: frames until the dump (2 at a filter change, so the textures of one frame are in).
+static int s_tdump;
 static const int k_aniso[5] = { 1, 2, 4, 8, 16 };
 // P115 PT Anisotropic, latched per frame (FLYCAST: punch-through samples 1x), and its 1x binds ([texfmt] ptaniso=).
 static struct { int flycast; u32 cut; } s_pt;
@@ -882,6 +884,7 @@ void ps3tex_frame_begin(const DcParam* params, u32 nparam)
 		static const char* const k_filter[3] = { "GAME", "NEAREST", "LINEAR" };
 		s_aniso = aniso;
 		s_filter = filter;
+		s_tdump = 2;
 		printf("[tex] anisotropic %dx, filter %s\n", (int)k_aniso[aniso], k_filter[filter]);
 	}
 	s_pt.flycast = get_pt_aniso_preset() != 0;
@@ -1089,6 +1092,90 @@ bool ps3tex_bind_rsxd(u32 tsp_w, u32 tcw_w, u32 pidx, bool punch_through, RsxdTe
 	out->wrap = (tsp.ClampU ? 3u : mirror_u ? 2u : 1u) | ((tsp.ClampV ? 3u : mirror_v ? 2u : 1u) << 8) | (3u << 16);
 	s_t_gl += PERF_TICKS() - t_g;
 	return true;
+}
+
+bool ps3tex_dump_take()
+{
+	return s_tdump && --s_tdump == 0;
+}
+
+static inline int dump_floor(float f)
+{
+	const int i = (int)f;
+	return (float)i > f ? i - 1 : i;
+}
+
+// A texel index as the RSX wraps it; n is a power of 2.
+static u32 dump_wrap(int i, u32 n, bool clamp, bool mirror)
+{
+	if (clamp)
+		return i < 0 ? 0 : i >= (int)n ? n - 1 : (u32)i;
+	const u32 m = (u32)i & (2 * n - 1);
+	return mirror && m >= n ? 2 * n - 1 - m : m & (n - 1);
+}
+
+void ps3tex_dump_poly(u32 idx, u32 list, u32 pcw, u32 isp, u32 tsp_w, u32 tcw_w, const float* xyuv, const u32* col,
+                      u32 n)
+{
+	TSP tsp;
+	TCW tcw;
+	tsp.full = tsp_w;
+	tcw.full = tcw_w;
+	TexDesc d;
+	describe(tsp, tcw, &d);
+	float u = 0.0f, v = 0.0f;
+	for (u32 k = 0; k < n; k++)
+	{
+		u += xyuv[k * 4 + 2];
+		v += xyuv[k * 4 + 3];
+	}
+	u /= n;
+	v /= n;
+	const float fx = u * d.w, fy = v * d.h;
+	const bool mu = !tsp.ClampU && tsp.FlipU, mv = !tsp.ClampV && tsp.FlipV;
+	const u32 nx = dump_wrap(dump_floor(fx), d.w, tsp.ClampU, mu), ny = dump_wrap(dump_floor(fy), d.h, tsp.ClampV, mv);
+	const int lx = dump_floor(fx - 0.5f), ly = dump_floor(fy - 0.5f);
+	// tap[0]: the nearest texel; 1-4: the linear taps (x0y0, x1y0, x0y1, x1y1); RGBA, as decode() leaves them.
+	u32 tap[5] = { 0, 0, 0, 0, 0 };
+	if (d.w <= 1024 && d.h <= 1024)
+	{
+		decode(d, tsp.IgnoreTexA);
+		tap[0] = s_out[ny * d.w + nx];
+		for (u32 k = 0; k < 4; k++)
+			tap[1 + k] = s_out[dump_wrap(ly + (int)(k >> 1), d.h, tsp.ClampV, mv) * d.w +
+			                   dump_wrap(lx + (int)(k & 1), d.w, tsp.ClampU, mu)];
+	}
+	// bind_entry's key: the cache entry this polygon draws with.
+	const u32 key0 = tcw.full;
+	const u32 key1 = (tsp.TexU << 3) | tsp.TexV | (tsp.IgnoreTexA << 6) | ((g_rr.pal_ram_ctrl & 3) << 7)
+	               | ((mu || mv) << 9) | ((s_bump > 0 && tcw.NO_PAL.PixelFmt == 4) << 10);
+	const u32 slot = tex_slot(key0, key1, s_slot_hash > 0);
+	u32 rsx = 0xEEEEEEEEu;
+	for (u32 i = 0; i < CACHE_PROBE; i++)
+	{
+		const TexEntry& e = s_cache[(slot + i) % CACHE_SLOTS];
+		if (e.name && e.key0 == key0 && e.key1 == key1)
+		{
+			u32 argb;
+			if (ps3rsxd_texel(e.name, nx, ny, &argb))
+				rsx = (argb << 8) | (argb >> 24);
+			break;
+		}
+	}
+	printf("[tdump] p%u l%u pcw %08X isp %08X tsp %08X tcw %08X %ux%u f%u uv %.5f %.5f tx %.3f %.3f near %u %u %08X "
+	       "rsx %08X lin %08X %08X %08X %08X\n", idx, list, pcw, isp, tsp_w, tcw_w, d.w, d.h, d.fmt, u, v, fx, fy, nx, ny,
+	       tap[0], rsx, tap[1], tap[2], tap[3], tap[4]);
+	float q[16];
+	u32 c[4];
+	for (u32 k = 0; k < 4; k++)
+	{
+		for (u32 j = 0; j < 4; j++)
+			q[k * 4 + j] = k < n ? xyuv[k * 4 + j] : 0.0f;
+		c[k] = k < n ? col[k] : 0;
+	}
+	printf("[tdump]  v %.1f %.1f %.5f %.5f %08X | %.1f %.1f %.5f %.5f %08X | %.1f %.1f %.5f %.5f %08X | "
+	       "%.1f %.1f %.5f %.5f %08X\n", q[0], q[1], q[2], q[3], c[0], q[4], q[5], q[6], q[7], c[1], q[8], q[9], q[10],
+	       q[11], c[2], q[12], q[13], q[14], q[15], c[3]);
 }
 
 void ps3tex_reset()
