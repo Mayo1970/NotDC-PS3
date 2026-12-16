@@ -305,6 +305,7 @@ static void list_directory(const char* dir_path)
 
 static const char* k_accuracy[]  = { "FAST", "BALANCED", "ACCURATE", NULL };
 static const char* k_onoff[]     = { "OFF", "ON", NULL };
+static const char* k_criidle[]   = { "OFF", "ON", "ON+TIMED", NULL };
 static const char* k_limiter[]   = { "OFF", "ON", "256", "512", NULL };
 static const char* k_drop[]      = { "DROP", "WAIT 1 FRAME", "WAIT", NULL };
 static const char* k_exit_fix[]  = { "OFF", "SAFE", "SAFE + WATCHDOG",
@@ -692,8 +693,8 @@ static Option s_jit[] = {
 	  "A loop that only waits for memory skips to the next event. Needs JIT SYS GATE. Set before boot." },
 	{ "JIT WAIT RULE MMU", &g_jit_wait_mmu_preset, OPT_CHOICE, k_onoff,   0, 0,0,0, NULL,
 	  "JIT WAIT RULE for Windows CE games (Sega Rally 2). Needs JIT SYS GATE, MMU Model FAST. Set before boot." },
-	{ "JIT CRI IDLE",    &g_jit_cri_idle_preset,  OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,
-	  "The idle thread of the CRI sound and video library skips its empty turns (Napple Tale). Set before boot." },
+	{ "JIT CRI IDLE",    &g_jit_cri_idle_preset,  OPT_CHOICE, k_criidle,   0, 0,0,0, NULL,
+	  "The CRI idle thread skips its empty turns (Napple Tale). +TIMED: also the timed thread (Code Veronica). Set before boot." },
 	{ "JIT LOAD CLEAR",  &g_jit_load_clear_preset, OPT_CHOICE, k_onoff,    0, 0,0,0, NULL,
 	  "A JIT cache over half full is cleared in a loading screen, not in play (Looney Tunes). Live." },
 	{ "JIT NL LOOP",     &g_jit_nl_loop_preset,   OPT_CHOICE, k_onoff,     0, 0,0,0, NULL,

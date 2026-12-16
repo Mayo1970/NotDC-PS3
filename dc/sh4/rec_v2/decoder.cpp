@@ -1472,9 +1472,10 @@ _end:
 	block.idle_hash=(u8)((idle_hash_level || task_idle) && !g_jit_mmu ? dec_idle_hash(idle_hash_level,task_idle) : 0);
 	if (get_jit_cri_idle_preset() && !g_jit_mmu)
 	{
-		block.cri_idle=cri_idle_rule(block.start,block.opcodes,[](u32 a) -> u16 { return ReadMem16(a); });
-		if (block.cri_idle)
-			printf("[criidle] found at %08X\n",block.start);
+		const int cri=cri_idle_rule(block.start,block.opcodes,[](u32 a) -> u16 { return ReadMem16(a); },get_jit_cri_idle_preset());
+		block.cri_idle=cri!=0;
+		if (cri)
+			printf("[criidle] found at %08X: %d\n",block.start,cri);
 	}
 	block.bill_plain=block.cycles;
 

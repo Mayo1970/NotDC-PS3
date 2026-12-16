@@ -214,7 +214,7 @@ int g_jit_schedule_preset  = 2;   // 1 = FORMS: RAM check and address side by si
 int g_jit_timer_skip_preset = 1;  // 1 = timer reads that find the SH4 in the same state end the timeslice (HW; Matt: ON)
 int g_jit_wait_rule_preset = 0;   // 1 = a loop proven to only wait skips to the next interrupt or change (idle_wait.h)
 int g_jit_wait_mmu_preset  = 1;   // 1 = JIT WAIT RULE's proof on the MMU JIT (Windows CE), by MMU Model FAST (HW; Matt: ON)
-int g_jit_cri_idle_preset  = 1;   // 1 = an idle turn of the CRI library's idle thread skips 16 timeslices (HW; Matt: ON)
+int g_jit_cri_idle_preset  = 2;   // an idle turn of the CRI idle thread skips 16 timeslices; 2 = + timed run() (HW CV; Matt: ON+TIMED)
 int g_jit_load_clear_preset = 0;  // 1 = a code cache over half full is cleared in a loading screen (rec_v2/driver.cpp)
 int g_jit_nl_loop_preset   = 1;   // 1 = the NAOMI library's specular strip loop runs as native code (DOA2, G27 step 4; Matt: ON)
 int g_jit_nl_loop08_preset = 1;   // 1 = the specular strip loop of NAOMI library 0.8 runs as native code (VF3tb; HW; Matt: ON)

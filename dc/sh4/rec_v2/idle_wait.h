@@ -516,20 +516,39 @@ static const u16 cri_run[CRI_RUN_WORDS][2] = {
 	{ 0x6E43, 0xFFFF }, { 0xA008, 0xFFFF }, { 0x3C4C, 0xFFFF }, { 0x6DE3, 0xFFFF }, { 0x62D2, 0xFFFF }, { 0x2228, 0xFFFF },
 	{ 0x8902, 0xFFFF }, { 0x62D2, 0xFFFF }, { 0x420B, 0xFFFF }, { 0x54D1, 0xFFFF }, { 0x7E08, 0xFFFF }, { 0x3EC2, 0xFFFF } };
 
-// True when this 4-opcode block is the loop's head.
-static inline bool cri_idle_rule(u32 addr, u32 opcodes, u16 (*read16)(u32))
+// The timed run() (value 2): it reads TMU0 around a 32-entry table. Code Veronica, Skies, SA2, JSR, Quake 3 and more.
+// Literal loads (Dnxx, 9nxx) match on the opcode and register only.
+#define CRI_TIMED_WORDS 46
+static const u16 cri_run_timed[CRI_TIMED_WORDS] = {
+	0x2FE6, 0x2FD6, 0x2FC6, 0x2FB6, 0x2FA6, 0x2F96, 0x2F86, 0x4F22, 0xDD00, 0x4D0B, 0x0009, 0xD300, 0x4D0B, 0x2302, 0xD200,
+	0x6E03, 0x6022, 0x8801, 0x8B02, 0xD100, 0x410B, 0x0009, 0x4D0B, 0x0009, 0xD300, 0x6503, 0x6C03, 0x430B, 0x64E3, 0xD200,
+	0x420B, 0x6403, 0x9300, 0x6403, 0x3433, 0x8B07, 0xD500, 0xD200, 0xD100, 0x21E2, 0x22C2, 0x6352, 0x334C, 0x2532, 0x4D0B,
+	0x0009 };
+
+// Returns 1 (or 2: timed run(), only with level 2) when this 4-opcode block is the loop's head, else 0.
+static inline int cri_idle_rule(u32 addr, u32 opcodes, u16 (*read16)(u32), int level = 1)
 {
 	if (opcodes != 4)
-		return false;
+		return 0;
 	for (u32 i = 0; i < CRI_LOOP_WORDS; i++)
 		if ((read16(addr + i * 2) & cri_loop[i][1]) != cri_loop[i][0])
-			return false;
+			return 0;
 	const u32 bsr = addr + 18;
 	const u32 run = bsr + 4 + (u32)((s32)((u32)read16(bsr) << 20) >> 19);
-	for (u32 i = 0; i < CRI_RUN_WORDS; i++)
-		if ((read16(run + i * 2) & cri_run[i][1]) != cri_run[i][0])
-			return false;
-	return true;
+	u32 i = 0;
+	while (i < CRI_RUN_WORDS && (read16(run + i * 2) & cri_run[i][1]) == cri_run[i][0])
+		i++;
+	if (i == CRI_RUN_WORDS)
+		return 1;
+	if (level < 2)
+		return 0;
+	for (i = 0; i < CRI_TIMED_WORDS; i++)
+	{
+		const u16 w = read16(run + i * 2), t = cri_run_timed[i];
+		if ((t >> 12 == 0xD || t >> 12 == 0x9 ? w & 0xFF00 : w) != t)
+			return 0;
+	}
+	return 2;
 }
 
 // The thread also decodes sound and video. Only a turn near the shortest of the last ~0.5 to 1 s did nothing.
